@@ -1,0 +1,77 @@
+Build a complete, interactive, production-grade React + TypeScript + Vite web application for PHANTOM-BOX — an autonomous AI protocol-discovery workbench where a four-agent team reverse-engineers an undocumented, stateful binary network protocol through live hex experimentation, cryptographically freezes its reconstructed Python client (replica.py), proves behavioral equivalence across 10,000 post-commit held-out test sessions against a Vanilla Gemini baseline, and unlocks the Black-Box Vault.
+
+1. THE LOOK — Flagship Product Polish & Original Art Direction (Design From Scratch)
+
+Build to the quality bar of a million-dollar flagship tool by Linear, Stripe, or Apple — NOT a hackathon demo, NOT a student prototype, and NOT a generic component-library template. Every single screen must look intentionally art-directed from scratch with an original, authoritative Swiss Editorial Grid × Precision Robotics Lab layout.
+
+Refined Typography & Perfect Hierarchy: Strict optical rhythm, deliberate scale contrast, tabular-nums alignment on every counter, timestamp, hash, and byte offset, and clean max-measure line lengths (≤ 68ch).
+
+Disciplined Spacing & Alignment: Mathematical 4px / 8px spatial grid (24px outer gutters, 16px panel gaps, 12px internal card rhythm), razor-sharp baseline alignment across split panes, and viewport-locked 100vh workspace framing with independent internal scroll containers.
+
+Subtle Depth & Premium Surface Materials: Layered warm-alabaster paper tones (#F7F6F2 canvas, #EFEFEA recessed lab floor, #FFFFFF crisp elevated cards, #FAFAF8 frosted-matte inspector overlays), hairline 1px solid #DFDFD8 dividers, 1.5px solid #141413 structural borders, and ultra-subtle multi-layered ambient shadows (0 1px 2px rgba(20,20,19,0.04), 0 8px 24px rgba(20,20,19,0.05)) that give every surface tactile physical presence.
+
+Buttery Micro-Interactions & Transitions: Hardware-accelerated transform and opacity transitions (180ms–240ms cubic-bezier(0.2, 0, 0, 1)), crisp 1px tactile button press feedback, smooth layout crossfades, and synchronized byte-level hover highlights.
+
+Zero AI Slop: Strictly NO generic purple-to-indigo gradients, NO orange accents anywhere, NO lorem-ipsum filler text, NO unstyled default HTML inputs or raw shadcn/MUI boilerplate, and NO static portrait boxes around characters. Every label, hex frame, hash, and status line must feel authentic, technical, and bespoke.
+
+2. Typography & Exact Color Tokens
+
+Typography (Google Fonts):
+Space Grotesk — Display Hero Scores (40px/700, tracking -0.03em), Screen Headings (22px/700, tracking -0.02em), Section Headers (16px/600, tracking -0.01em).
+Plus Jakarta Sans — Card Titles (15px/600), Body Copy (14px/400), Controls & Buttons (13px/600, tracking +0.01em), Micro Overlines (11px/600, uppercase, tracking +0.06em).
+JetBrains Mono (font-variant-numeric: tabular-nums) — Raw Hex Frames (12px/450, tracking +0.02em), SHA-256 Hashes, Telemetry Counters, and Generated Python Code (12px/500).
+
+Exact Color Tokens (Light Mode Only):
+Surfaces: Canvas #F7F6F2, Recessed Lab Floor #EFEFEA, Primary Card #FFFFFF, Elevated Surface #FAFAF8, Log Row Hover #F3F2EC, Byte-Diff Highlight #FEF08A.
+Ink & Borders: Ink Primary #141413, Ink Secondary #3F3F3B, Ink Muted #6E6E68, Ink Inverse #FFFFFF, Border Hairline #DFDFD8 (1px), Border Structural #141413 (1.5px), Focus Ring #1D4ED8 (2px).
+Character Identity Accents: Thor Slate Steel #3B5978 (cape #DC2626, hair #EAB308), Tony Crimson #B91C1C (brushed gold #D97706, ice-cyan core #38BDF8), Reed Cobalt #1D4ED8 (white trim #FFFFFF), Doom Forest Emerald #166534 (silver mask #94A3B8, pale-green eyes #86EFAC).
+Semantic & Evaluation: Supported #047857 (bg #ECFDF5, border #A7F3D0), Refuted #B91C1C (bg #FEF2F2, border #FECACA), Warning #A16207 (bg #FEFCE8, border #FDE047), Error #DC2626 (bg #FEF2F2, border #FCA5A5), Frozen Seal #92400E (bg #FFFBEB, border #F59E0B), Heatmap Pass #059669, Heatmap Fail #DC2626, Heatmap Rare-Trigger #0284C7, Heatmap Pending #E5E5E0, PHANTOM-BOX Bar #1D4ED8, Vanilla Baseline Bar #94A3B8.
+
+3. The Four Character Assets & Event-Driven Animation System
+
+The user has attached four custom glossy 3D toy character image assets (Thor, Tony, Reed, and Doom). Integrate them seamlessly into the #EFEFEA recessed lab stage (keying/blending out their solid light backdrop cleanly with soft elliptical ground contact shadows beneath their feet so they stand physically on the floor — never trapped inside rectangular photo frames).
+
+CRITICAL RULE — Motion Communicates State (Backend Events Only, Never Decoration): Every animation must be triggered exclusively by real backend/simulator events via a deterministic state machine using GPU-composited transform and opacity animations (1.2s non-critical cooldown, ±15% duration jitter). Include a Reduced Motion toggle in the top bar that disables all spatial movement and renders crisp static status badges.
+
+Implement these exact named animations and triggers:
+agent_idle (Trigger: APP_READY or awaiting next task): Gentle breathing bounce (translateY(0 → -3px → 0), 2600ms ease-in-out loop) with subtle periodic micro-tilt cadence.
+agent_thinking (Trigger: LLM_REQUEST_SENT → LLM_RESPONSE_PARSED): Rhythmic concentration pulse (scale(1 → 0.96 → 1.03 → 1), 1100ms ease-in-out loop) on the active strategist/analyst while Gemini reasons.
+agent_working_hop (Trigger: HYPOTHESIS_DRAFTED or PROBE_CRAFTED): Crisp double-hop (translateY(0 → -8px → 0), 480ms cubic-bezier(0.34, 1.56, 0.64, 1)) for Reed (strategist designing competing hypotheses H1 vs. H2) and Tony (technical specialist crafting bit-flips and checksum probes).
+thor_probe_strike & cable_packet_flow (Trigger: PROBE_TX_SENT → PROBE_RX_RECEIVED): Thor (senior developer executing socket probes) performs a forward impact lunge (rotate(-8deg → +10deg → 0deg) + translateY(3px), 320ms), launching glowing ice-cyan (#38BDF8) and cobalt (#1D4ED8) data packet dots that travel along a precision SVG conduit cable into the Black Box prop and rebound on RX.
+agent_refuted_shake (Trigger: HYPOTHESIS_REFUTED): Sharp horizontal recoil shake (translateX(-5px → +5px → -3px → +3px → 0), 380ms ease-out) when a probe falsifies an active hypothesis.
+agent_supported_hop (Trigger: HYPOTHESIS_SUPPORTED or FSM_STATE_DISCOVERED): Celebratory upward hop (translateY(0 → -10px → 0), 420ms cubic-bezier(0.34, 1.56, 0.64, 1)) when a state transition or checksum formula locks in.
+doom_preside_and_scan (Trigger: RUN_ACTIVE & EVALUATION_RUNNING): Doom (egoistic supervisor) presides from an elevated mezzanine dais above the main floor, performing a slow, imposing horizontal surveillance sweep (translateX(-4px ↔ +4px), 1400ms ease-in-out) while auditing the team and monitoring the 10,000-case evaluation grid.
+freeze_stamp_slam (Trigger: MODEL_FROZEN): Doom slams down the MODEL FREEZE seal with a heavy impact animation (scale(1.45) rotate(-8deg) → scale(1) rotate(-3deg), 240ms cubic-bezier(0.2, 0.9, 0.3, 1)), snapping all four characters into an upright, dimmed (opacity: 0.75), zero-motion locked stance.
+heatmap_cell_fill (Trigger: EVAL_BATCH_TICK): Dual 100×100 <canvas> grids (10,000 held-out sessions) fill progressively cell-by-cell in real time (#059669 pass, #0284C7 rare trigger hit, #DC2626 fail) alongside live comparison progress bars.
+vault_wheel_release (Trigger: VERDICT_VERIFIED — fires ONLY when the independent evaluator confirms pass): The Black-Box Vault's machined circular locking wheel rotates (rotate(0deg → 360deg), 750ms cubic-bezier(0.22, 1, 0.36, 1)) and its armored doors slide open to reveal the ground-truth protocol spec; simultaneously, Thor, Tony, and Reed execute staggered victory jumps (90ms stagger) while Doom gives a single slow approving nod (translateY(0 → 4px → 0)).
+verdict_fail_slump / provider_error_tilt (Trigger: VERDICT_NOT_PROVEN or PROVIDER_ERROR): Characters tilt (rotate(-6deg)) and sink (translateY(4px)) into a static hold until the user resolves the error or starts a new run.
+
+Character Interactivity: Hovering any character reveals a floating pill ("Name · current live action"); clicking/poking triggers a 240ms spring squish + character-specific quip (without altering HINTS: 0); clicking an (i) Peek button opens an inspector drawer showing that agent's current task, last 3 actions, and raw prompt/token telemetry.
+
+4. Real Functional Engine (Live Gemini API + Deterministic Protocol Simulator)
+
+Make the entire application genuinely functional end-to-end in the browser:
+Real Gemini API Connector: When the user enters a Google Gemini API key, call GET https://generativelanguage.googleapis.com/v1beta/models?key=... to populate the searchable model dropdown with real available models, run a real 1-token latency ping, and use generateContent during discovery runs (with a seamless built-in deterministic fallback protocol-discovery agent engine if the user clicks "Watch Demo Run" without a key, clearly labeled DEMO ENGINE vs. LIVE GEMINI API).
+Deterministic Black-Box Protocol Generator & Evaluator: Implement a real TypeScript stateful binary protocol engine seeded by the user's seed word. Each generated protocol features a multi-stage handshake FSM, a custom bitwise/rolling-XOR + bit-rotation checksum, variable-length frames, and a hidden rare trigger payload (0xDEAD / magic sequence). During Freeze, generate 10,000 unseen test sessions (8,000 uniform valid/invalid + 2,000 boundary/trigger edge cases) derived strictly from SHA256(replica_hash || target_hash || timestamp) and evaluate both the reconstructed client and a Vanilla Gemini 1-shot baseline byte-for-byte.
+
+5. Persistent Chrome & All Five Screens
+
+Persistent Top Bar (52px): PHANTOM-BOX wordmark + 4 mini character status badges; interactive 5-step stepper (1 Connect · 2 Briefing · 3 Run · 4 Freeze · 5 Verdict); clickable Model Connector Chip (gemini-2.5-flash ▾ + #059669 connected dot); HINTS: 0 locked badge; live LOG HEAD SHA-256 chip; Skeptic View toggle (hides stage characters while preserving 100% of evidence); 1x / 0.5x pacing toggle; Reduced Motion toggle; and LIVE / REPLAY badge.
+
+Screen 1 — Connect: Provider dropdown (Google Gemini), masked API key input + show/hide toggle, Validate Key button that fetches and populates a searchable Model Combobox (Suggested group first, model ID + context window tag, live Ready · XXX ms ping readout), memory-only security notice ("Key stays in browser sessionStorage / RAM only — never written to disk or exports"), Continue to Briefing primary CTA, Watch Demo Run ghost button, and the 4 idle characters standing below.
+
+Screen 2 — Briefing: Viewer Seed Word input + Randomize dice button, Probe Budget slider (20–150, default 60), Run Live Vanilla Baseline toggle (default ON), Compile & Lock Target button (computes real TARGET SHA-256, displays SOURCE DELETED & PORT :9090 — 0 BYTES READ vault fingerprint), Start Investigation CTA, and an empty GENESIS Evidence Rail.
+
+Screen 3 — Run (Evidence-First Split Workspace):
+Left Workspace: Animated character stage (Thor, Tony, Reed on the floor + Doom presiding on the mezzanine dais + Black Box prop with flowing cable packets + compact 4-agent 1-line status bar) above a Live Interactive SVG Finite State Machine Graph and Versioned Hypothesis & Checksum Formula Card (H2 v3, supported count, clickable refuted hypothesis pills).
+Right Pinned Evidence Rail (Always Visible): Sticky latest-event summary bar → SHA-256 Hash-Chained TX -> / RX <- Raw Hex Stream with #FEF08A byte-diff highlights, purpose tags, verdict chips, hover byte-index inspection, per-row Copy Hex, and a working Verify Chain integrity button → separate "GEMINI'S READING" callout card → clickable Falsification Log (clicking a refuted hypothesis scrolls to and highlights the exact disproving probe) → Pause / Resume and Stop Run controls.
+
+Screen 4 — Freeze: Doom's 3-point deterministic gatekeeper checklist (0 unexplained probes, All hypotheses consistent, 100% replay match on logged probes); MODEL FREEZE stamp seal with 3 copyable SHA-256 hash chips (TARGET, REPLICA, SPEC); POST-COMMIT TEST SEED = SHA256(replica || target || ts) card; dual 100×100 <canvas> held-out heatmaps filling cell-by-cell with hover tooltips and click-to-inspect Expected vs. Replica byte-diff modals; and live PHANTOM-BOX vs. Vanilla Baseline evaluation bars.
+
+Screen 5 — Verdict: Evaluator-issued VERIFIED or NOT PROVEN stamp (never issued by Doom); hero score (40px Space Grotesk) + 95% confidence bound vs. Vanilla Baseline score with fairness tag (Matched: same model, same budget, same tests); Inspectable Failures List showing every failed case's raw hex mismatch (never hidden); the unlocked Black-Box Vault with rotated wheel and Reveal Ground Truth toggle; an interactive "Live Challenge — Send Custom Hex to Both" input sending arbitrary user hex to both the black-box protocol and replica.py; a Time-Scrub Replay slider (REPLAY badge); and download buttons for replica.py, spec.md, and evidence_bundle.json.
+
+6. Non-Negotiable Honesty & Error-Handling Rules
+
+Never fabricate progress percentages during loading or fake scores before evaluation completes.
+Mid-run 429 rate limits or 5xx errors pause cleanly (PAUSED — PROVIDER ERROR), preserve the hash-chained checkpoint, allow swapping the key/model while paused (appending an immutable MODEL_SWITCH event to the chain), and resume without losing probes.
+Stopping a run early locks it as INCOMPLETE / NO VERDICT and disables Freeze/Verdict while allowing export of the partial evidence bundle.
