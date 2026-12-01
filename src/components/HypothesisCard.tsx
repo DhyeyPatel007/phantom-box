@@ -29,6 +29,11 @@ export const HypothesisCard: React.FC<HypothesisCardProps> = ({
         </div>
         {activeOrSupported && (
           <span
+            title={
+              activeOrSupported.supportedByProbeSeqs.length > 0
+                ? `Supported by logged probes: ${activeOrSupported.supportedByProbeSeqs.map((s) => `#${s}`).join(', ')}`
+                : 'Awaiting supporting probe evidence'
+            }
             className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-mono-tabular font-semibold ${
               activeOrSupported.status === 'SUPPORTED'
                 ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
@@ -36,7 +41,7 @@ export const HypothesisCard: React.FC<HypothesisCardProps> = ({
             }`}
           >
             <CheckCircle2 className="h-3 w-3" />
-            {activeOrSupported.version} · {activeOrSupported.supportedCount} supported
+            {activeOrSupported.version} · {activeOrSupported.supportedByProbeSeqs.length} supported
           </span>
         )}
       </div>

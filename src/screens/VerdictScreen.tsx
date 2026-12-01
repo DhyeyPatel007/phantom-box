@@ -389,17 +389,9 @@ export const VerdictScreen: React.FC<VerdictScreenProps> = ({
                   onPeek={onPeek}
                 />
                 <CharacterSprite
-                  agent={stageState.agents.tony}
-                  heightPx={114}
-                  staggerDelayMs={90}
-                  reducedMotion={reducedMotion}
-                  onPoke={onPoke}
-                  onPeek={onPeek}
-                />
-                <CharacterSprite
                   agent={stageState.agents.reed}
                   heightPx={114}
-                  staggerDelayMs={180}
+                  staggerDelayMs={120}
                   reducedMotion={reducedMotion}
                   onPoke={onPoke}
                   onPeek={onPeek}

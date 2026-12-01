@@ -285,16 +285,8 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
           {!skepticView && (
             <div className="rounded-lg border border-[#DFDFD8] pb-lab-grid px-5 py-3 flex items-end justify-around">
               <CharacterSprite
-                agent={stageState.agents.reed}
-                heightPx={96}
-                reducedMotion={reducedMotion}
-                onPoke={onPoke}
-                onPeek={onPeek}
-                compact
-              />
-              <CharacterSprite
-                agent={stageState.agents.tony}
-                heightPx={96}
+                agent={stageState.agents.doom}
+                heightPx={98}
                 reducedMotion={reducedMotion}
                 onPoke={onPoke}
                 onPeek={onPeek}
@@ -309,8 +301,8 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                 compact
               />
               <CharacterSprite
-                agent={stageState.agents.doom}
-                heightPx={98}
+                agent={stageState.agents.reed}
+                heightPx={96}
                 reducedMotion={reducedMotion}
                 onPoke={onPoke}
                 onPeek={onPeek}

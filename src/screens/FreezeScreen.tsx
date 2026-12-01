@@ -350,16 +350,8 @@ export const FreezeScreen: React.FC<FreezeScreenProps> = ({
               </div>
               <div className="flex items-end justify-around pt-2">
                 <CharacterSprite
-                  agent={stageState.agents.reed}
-                  heightPx={92}
-                  reducedMotion={reducedMotion}
-                  onPoke={onPoke}
-                  onPeek={onPeek}
-                  compact
-                />
-                <CharacterSprite
-                  agent={stageState.agents.tony}
-                  heightPx={92}
+                  agent={stageState.agents.doom}
+                  heightPx={98}
                   reducedMotion={reducedMotion}
                   onPoke={onPoke}
                   onPeek={onPeek}
@@ -374,8 +366,8 @@ export const FreezeScreen: React.FC<FreezeScreenProps> = ({
                   compact
                 />
                 <CharacterSprite
-                  agent={stageState.agents.doom}
-                  heightPx={98}
+                  agent={stageState.agents.reed}
+                  heightPx={92}
                   reducedMotion={reducedMotion}
                   onPoke={onPoke}
                   onPeek={onPeek}

@@ -35,10 +35,9 @@ const STEPS: Array<{ id: ScreenId; num: number; label: string }> = [
 ];
 
 const MINI_AGENTS: Array<{ id: AgentId; initial: string; color: string; name: string }> = [
-  { id: 'thor', initial: 'Th', color: '#3B5978', name: 'Thor' },
-  { id: 'tony', initial: 'To', color: '#B91C1C', name: 'Tony' },
-  { id: 'reed', initial: 'Re', color: '#1D4ED8', name: 'Reed' },
-  { id: 'doom', initial: 'Do', color: '#166534', name: 'Doom' },
+  { id: 'doom', initial: 'Do', color: '#166534', name: 'Doom (Supervisor)' },
+  { id: 'thor', initial: 'Th', color: '#3B5978', name: 'Thor (Prober)' },
+  { id: 'reed', initial: 'Re', color: '#1D4ED8', name: 'Reed (Analyst)' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({

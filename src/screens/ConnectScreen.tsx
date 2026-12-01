@@ -141,7 +141,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
               Connect Live Gemini Model or Launch Deterministic Lab Run
             </h1>
             <p className="mt-1.5 text-[14px] text-[#3F3F3B] leading-relaxed">
-              Four autonomous agents reverse-engineer an undocumented stateful binary protocol over live hex sockets, freeze <code className="font-mono-tabular text-[12px] bg-[#EFEFEA] px-1.5 py-0.5 rounded">replica.py</code>, and prove equivalence across 10,000 post-commit held-out sessions.
+              Three autonomous agents (1 Supervisor, 2 Employees) reverse-engineer an undocumented stateful binary protocol over live hex sockets, freeze <code className="font-mono-tabular text-[12px] bg-[#EFEFEA] px-1.5 py-0.5 rounded">replica.py</code>, and prove equivalence across 10,000 post-commit held-out sessions.
             </p>
           </div>
           <div className="flex items-center gap-2 font-mono-tabular text-[11px] text-[#6E6E68] shrink-0">
@@ -433,10 +433,10 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
           </div>
         </section>
 
-        {/* Recessed Lab Floor with the 4 Idle Characters Standing Physically on the Floor */}
+        {/* Recessed Lab Floor with the 3 Idle Characters Standing Physically on the Floor */}
         {!skepticView && (
           <section
-            aria-label="Autonomous four-agent team standing by"
+            aria-label="Autonomous three-agent crew standing by"
             className="rounded-lg border border-[#DFDFD8] pb-lab-grid px-6 pt-5 pb-4"
           >
             <div className="flex items-center justify-between mb-3">
@@ -444,20 +444,13 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
                 Autonomous Discovery Crew · Standing By (Click to Poke · Click i to Inspect)
               </span>
               <span className="font-mono-tabular text-[11px] text-[#6E6E68]">
-                4 AGENTS · HINTS: 0
+                3 AGENTS · 1 SUPERVISOR · 2 EMPLOYEES · HINTS: 0
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 items-end justify-items-center pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end justify-items-center pt-2">
               <CharacterSprite
-                agent={stageState.agents.reed}
-                heightPx={136}
-                reducedMotion={reducedMotion}
-                onPoke={onPoke}
-                onPeek={onPeek}
-              />
-              <CharacterSprite
-                agent={stageState.agents.tony}
-                heightPx={136}
+                agent={stageState.agents.doom}
+                heightPx={140}
                 reducedMotion={reducedMotion}
                 onPoke={onPoke}
                 onPeek={onPeek}
@@ -470,8 +463,8 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
                 onPeek={onPeek}
               />
               <CharacterSprite
-                agent={stageState.agents.doom}
-                heightPx={140}
+                agent={stageState.agents.reed}
+                heightPx={136}
                 reducedMotion={reducedMotion}
                 onPoke={onPoke}
                 onPeek={onPeek}

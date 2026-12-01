@@ -221,12 +221,12 @@ export async function analyzeProtocolWithGemini(
         systemInstruction: {
           parts: [
             {
-              text: 'You are Reed, Lead Protocol Strategist in PHANTOM-BOX. Analyze binary hex TX/RX evidence concisely in 1-2 crisp technical sentences (max 38 words). Cite exact hex bytes observed. Never invent unseen bytes.',
+              text: 'You are Reed (Employee 2 — ANALYST) in PHANTOM-BOX. Summarize ONLY the provided logged TX/RX hex bytes, status codes, and state transitions in 1-2 crisp sentences (max 38 words). Never invent percentages, confidence scores, formulas, or unseen hex bytes. For any fact not in the logged evidence, write UNKNOWN.',
             },
           ],
         },
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: 96, temperature: 0.2 },
+        generationConfig: { maxOutputTokens: 96, temperature: 0.1 },
       }),
     });
   } catch (err) {

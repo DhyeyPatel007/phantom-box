@@ -13,11 +13,14 @@ import {
 } from './engine/animationMachine';
 import { bytesToHex } from './engine/crypto';
 import {
-  buildDiscoveryPlan,
-  DiscoveryStepSpec,
+  AdaptiveDiscoveryPlanner,
   HypothesisRecord,
   verifyLoggedProbesReplay,
 } from './engine/discoveryPlan';
+import {
+  auditZeroHallucinationInvariants,
+  guardLiveGeminiReading,
+} from './engine/grounding';
 import {
   computePostCommitSeed,
   EvalCaseDetail,
@@ -134,11 +137,11 @@ export default function App() {
 
   // Mutable Refs for Run Engine & Evaluator Loop
   const targetRef = useRef<BlackBoxTarget | null>(null);
-  const planRef = useRef<DiscoveryStepSpec[]>([]);
-  const stepCursorRef = useRef<number>(0);
+  const plannerRef = useRef<AdaptiveDiscoveryPlanner | null>(null);
   const loggedProbesRef = useRef<Array<{ txBytes: number[]; rxBytes: number[]; requiresReset?: boolean }>>([]);
   const knowledgeRef = useRef<DiscoveredKnowledge>(createEmptyKnowledge());
   const chainRef = useRef<EvidenceEntry[]>([]);
+  const hypothesesRef = useRef<HypothesisRecord[]>([]);
   const runStatusRef = useRef<RunStatus>('IDLE');
   const pacingRef = useRef<'1x' | '0.5x'>('1x');
   const engineModeRef = useRef<'LIVE_GEMINI' | 'DEMO_ENGINE'>('DEMO_ENGINE');
@@ -205,14 +208,15 @@ export default function App() {
     const replay = verifyLoggedProbesReplay(compiledTarget, rep, loggedProbesRef.current);
     const unexplained = replay.total - replay.matched;
     const hasSupported = hypotheses.some((h) => h.status === 'SUPPORTED');
+    const groundingAudit = auditZeroHallucinationInvariants(chain, hypotheses);
     return {
       unexplainedProbes: unexplained,
-      hypothesesConsistent: hasSupported && unexplained === 0,
+      hypothesesConsistent: hasSupported && unexplained === 0 && groundingAudit.valid,
       replayMatched: replay.matched,
       replayTotal: replay.total,
       replayRate: replay.rate,
     };
-  }, [compiledTarget, knowledge, hypotheses, probesSent]);
+  }, [compiledTarget, knowledge, hypotheses, chain, probesSent]);
 
   // Step-by-step discovery runner loop
   const executeNextProbeRef = useRef<() => Promise<void>>(async () => {});
@@ -221,15 +225,19 @@ export default function App() {
     if (runStatusRef.current !== 'RUNNING') return;
     const spec = compiledTarget;
     const target = targetRef.current;
-    if (!spec || !target) return;
+    const planner = plannerRef.current;
+    if (!spec || !target || !planner) return;
 
-    const idx = stepCursorRef.current;
-    if (idx >= planRef.current.length) {
-      // Discovery budget complete — generate frozen candidate preview artifacts
-      const py = generateReplicaPython(knowledgeRef.current, spec.seedWord, spec.targetHash);
+    // Supervisor assigns next non-redundant probe, or stops early if knowledge model is complete
+    const candidate = planner.assignNextProbe();
+    if (!candidate) {
+      knowledgeRef.current = planner.knowledge;
+      setKnowledge(planner.knowledge);
+
+      const py = generateReplicaPython(planner.knowledge, spec.seedWord, spec.targetHash);
       const head = chainRef.current[chainRef.current.length - 1]?.hash ?? '';
       const md = generateSpecMarkdown(
-        knowledgeRef.current,
+        planner.knowledge,
         spec.seedWord,
         spec.targetHash,
         head,
@@ -238,69 +246,109 @@ export default function App() {
       setReplicaArtifact(py);
       setSpecArtifact(md);
       setRunStatus('COMPLETED');
+
+      const saved = planner.getProbesSaved();
+      const finishMsg = planner.stoppedEarly
+        ? `Knowledge model complete after ${planner.probesExecuted}/${planner.maxBudget} probes (${saved} saved, ${planner.probesSkipped} redundant skipped) — ready for Freeze.`
+        : `Probe budget exhausted (${planner.probesExecuted}/${planner.maxBudget}) — ready for Freeze.`;
+      setLatestGeminiReading(finishMsg);
       dispatchAnim({
         type: 'HYPOTHESIS_SUPPORTED',
-        agent: 'reed',
-        actionLabel: 'Discovery budget complete — ready for Freeze',
+        agent: 'doom',
+        actionLabel: planner.stoppedEarly
+          ? `Early stop (${planner.probesExecuted}/${planner.maxBudget} probes)`
+          : 'Budget complete — ready for Freeze',
       });
       return;
     }
 
-    const step = planRef.current[idx];
     const delayScale = pacingRef.current === '0.5x' ? 2.1 : 1.0;
+    const nextProbeNum = planner.probesExecuted + 1;
 
-    // 1. Hypothesis drafted or probe crafted
-    if (step.draftHypothesis) {
-      setHypotheses((prev) =>
-        prev.some((h) => h.id === step.draftHypothesis!.id) ? prev : [...prev, step.draftHypothesis!]
-      );
+    // 1. Supervisor assigns probe; Analyst drafts new hypothesis when applicable
+    if (candidate.draftHypothesis) {
+      const drafted: HypothesisRecord = {
+        ...candidate.draftHypothesis,
+        supportedByProbeSeqs: [],
+      };
+      setHypotheses((prev) => {
+        const next = prev.some((h) => h.id === drafted.id) ? prev : [...prev, drafted];
+        hypothesesRef.current = next;
+        return next;
+      });
       dispatchAnim({
         type: 'HYPOTHESIS_DRAFTED',
         agent: 'reed',
-        actionLabel: `Drafted ${step.draftHypothesis.version}: ${step.draftHypothesis.title}`,
+        actionLabel: `Drafted ${drafted.version}: ${drafted.title}`,
       });
     } else {
       dispatchAnim({
         type: 'PROBE_CRAFTED',
-        agent: 'tony',
-        actionLabel: `Crafted ${step.purposeTag} frame (${step.txBytes.length}B)`,
+        agent: 'doom',
+        actionLabel: `#${nextProbeNum} ${candidate.purposeTag} -> Prober`,
       });
     }
 
-    // 2. Thor executes socket probe -> TX packet travels down conduit cable
-    if (step.requiresReset) {
-      target.reset();
-    }
+    // 2. Employee 1 (Prober / Thor) executes the assigned probe -> TX packet travels down conduit cable
     dispatchAnim({
       type: 'PROBE_TX_SENT',
       agent: 'thor',
-      actionLabel: `TX #${step.stepNumber} ${step.purposeTag} -> :9090`,
+      actionLabel: `TX #${nextProbeNum} ${candidate.purposeTag} -> :9090`,
     });
 
-    await new Promise((r) => window.setTimeout(r, Math.round(90 * delayScale)));
+    await new Promise((r) => window.setTimeout(r, Math.round(75 * delayScale)));
     if (runStatusRef.current !== 'RUNNING') return;
 
-    const frameRes = target.send(step.txBytes);
+    const nextSeq = chainRef.current.length;
+    const step = planner.executeAssignedProbe(candidate, target, nextSeq);
+    const frameRes = step.response;
 
     dispatchAnim({
       type: 'PROBE_RX_RECEIVED',
       agent: 'thor',
-      actionLabel: `RX #${step.stepNumber} ${frameRes.statusName} (${frameRes.rx.length}B)`,
+      actionLabel: `RX #${nextProbeNum} ${frameRes.statusName} (${frameRes.rx.length}B)`,
     });
 
-    // 3. Optional real Gemini API reading on milestone probes when LIVE_GEMINI is active
-    let readingText = step.demoReading;
-    if (engineModeRef.current === 'LIVE_GEMINI' && step.shouldQueryLiveGemini) {
-      const prompt = `Probe #${step.stepNumber} (${step.purposeTag}): TX=[${bytesToHex(
+    // Commit probe to logged history & SHA-256 hash chain FIRST so Live Gemini guard audits real chain bytes
+    loggedProbesRef.current.push({
+      txBytes: step.txBytes,
+      rxBytes: frameRes.rx,
+      requiresReset: step.requiresReset,
+    });
+
+    // 3. Employee 2 (Analyst / Reed): deterministic evidence-grounded reading; Live Gemini ONLY at real decision points
+    let readingText = step.groundedReading;
+    const previewEntry = appendEvidenceEntry(chainRef.current, {
+      type: step.refuteHypothesis
+        ? 'FALSIFICATION'
+        : step.discoverState
+        ? 'STATE_DISCOVERY'
+        : 'PROBE',
+      agent: 'PROBER',
+      summary: step.summary,
+      purposeTag: step.purposeTag,
+      verdict: step.verdict,
+      txBytes: step.txBytes,
+      rxBytes: frameRes.rx,
+      diffByteIndices: step.diffByteIndices,
+      prevState: frameRes.prevState,
+      nextState: frameRes.nextState,
+      statusName: frameRes.statusName,
+      hypothesisId: step.hypothesisId,
+      geminiReading: readingText,
+    });
+
+    if (engineModeRef.current === 'LIVE_GEMINI' && step.decisionPoint) {
+      const prompt = `Decision point ${step.decisionPoint} · Evidence #${nextSeq} (${step.purposeTag}): TX=[${bytesToHex(
         step.txBytes
       )}] -> RX=[${bytesToHex(frameRes.rx)}] (${frameRes.statusName}, state ${
         frameRes.prevState
-      } -> ${frameRes.nextState}). Active hypothesis: ${step.hypothesisId}. Summarize what this byte exchange proves or refutes.`;
+      } -> ${frameRes.nextState}). Active hypothesis: ${step.hypothesisId}. Grounded state: ${step.groundedReading}`;
 
       dispatchAnim({
         type: 'LLM_REQUEST_SENT',
         agent: 'reed',
-        actionLabel: `Querying ${selectedModelRef.current}`,
+        actionLabel: `Decision ${step.decisionPoint} · ${selectedModelRef.current}`,
         promptSnippet: prompt,
       });
 
@@ -311,11 +359,18 @@ export default function App() {
           prompt
         );
         if (runStatusRef.current !== 'RUNNING') return;
-        readingText = res.text;
+        const guarded = guardLiveGeminiReading(
+          res.text,
+          [...chainRef.current, previewEntry],
+          step.groundedReading
+        );
+        readingText = guarded.text;
         dispatchAnim({
           type: 'LLM_RESPONSE_PARSED',
           agent: 'reed',
-          actionLabel: `Parsed Gemini reading (${res.latencyMs} ms)`,
+          actionLabel: guarded.grounded
+            ? `Analyst grounded (${res.latencyMs} ms)`
+            : `Guard enforced evidence-only (${res.latencyMs} ms)`,
           promptSnippet: prompt,
           tokensUsed: res.tokensUsed,
           latencyMs: res.latencyMs,
@@ -333,13 +388,12 @@ export default function App() {
         });
         return;
       }
-    } else if (step.shouldQueryLiveGemini) {
-      // Demo engine updates telemetry honestly as local deterministic analysis
+    } else if (step.decisionPoint) {
       dispatchAnim({
         type: 'LLM_RESPONSE_PARSED',
         agent: 'reed',
-        actionLabel: `Demo Engine analyzed #${step.stepNumber}`,
-        promptSnippet: `[DEMO ENGINE] Probe #${step.stepNumber} (${step.purposeTag}) TX=${bytesToHex(
+        actionLabel: `Decision ${step.decisionPoint} grounded`,
+        promptSnippet: `[EVIDENCE-GROUNDED] #${nextSeq} (${step.purposeTag}) TX=${bytesToHex(
           step.txBytes
         )} RX=${bytesToHex(frameRes.rx)}`,
         tokensUsed: 0,
@@ -347,47 +401,34 @@ export default function App() {
       });
     }
 
-    // Commit probe to logged history & SHA-256 hash chain
-    loggedProbesRef.current.push({
-      txBytes: step.txBytes,
-      rxBytes: frameRes.rx,
-      requiresReset: step.requiresReset,
-    });
+    const finalEntry =
+      readingText === previewEntry.geminiReading
+        ? previewEntry
+        : appendEvidenceEntry(chainRef.current, {
+            type: previewEntry.type,
+            agent: 'PROBER',
+            summary: step.summary,
+            purposeTag: step.purposeTag,
+            verdict: step.verdict,
+            txBytes: step.txBytes,
+            rxBytes: frameRes.rx,
+            diffByteIndices: step.diffByteIndices,
+            prevState: frameRes.prevState,
+            nextState: frameRes.nextState,
+            statusName: frameRes.statusName,
+            hypothesisId: step.hypothesisId,
+            geminiReading: readingText,
+          });
 
-    const entry = appendEvidenceEntry(chainRef.current, {
-      type: step.refuteHypothesis
-        ? 'FALSIFICATION'
-        : step.discoverState
-        ? 'STATE_DISCOVERY'
-        : 'PROBE',
-      agent: step.agentFocus === 'reed' ? 'REED' : step.agentFocus === 'tony' ? 'TONY' : 'THOR',
-      summary: step.summary,
-      purposeTag: step.purposeTag,
-      verdict: step.expectedVerdict,
-      txBytes: step.txBytes,
-      rxBytes: frameRes.rx,
-      diffByteIndices: step.diffByteIndices,
-      prevState: frameRes.prevState,
-      nextState: frameRes.nextState,
-      statusName: frameRes.statusName,
-      hypothesisId: step.hypothesisId,
-      geminiReading: readingText,
-    });
-
-    chainRef.current = [...chainRef.current, entry];
+    chainRef.current = [...chainRef.current, finalEntry];
     setChain(chainRef.current);
     setLatestGeminiReading(readingText);
     setActiveFsmState(frameRes.nextState);
-    setProbesSent(step.stepNumber);
+    setProbesSent(planner.probesExecuted);
 
-    // Update discovered knowledge
-    if (step.knowledgePatch) {
-      knowledgeRef.current = {
-        ...knowledgeRef.current,
-        ...step.knowledgePatch,
-      };
-      setKnowledge(knowledgeRef.current);
-    }
+    // Update discovered knowledge strictly from evidence-derived planner state
+    knowledgeRef.current = planner.knowledge;
+    setKnowledge(planner.knowledge);
 
     // Update discovered FSM states
     if (step.discoverState) {
@@ -401,50 +442,56 @@ export default function App() {
       });
     }
 
-    // Update hypothesis support / falsification
+    // Update hypothesis support / falsification strictly citing logged probe sequence numbers
     if (step.refuteHypothesis) {
-      setHypotheses((prev) =>
-        prev.map((h) =>
+      setHypotheses((prev) => {
+        const next = prev.map((h) =>
           h.id === step.refuteHypothesis!.id
             ? {
                 ...h,
-                status: 'REFUTED',
-                refutedByProbeSeq: entry.seq,
+                status: 'REFUTED' as const,
+                refutedByProbeSeq: finalEntry.seq,
                 refutationReason: step.refuteHypothesis!.reason,
               }
             : h
-        )
-      );
+        );
+        hypothesesRef.current = next;
+        return next;
+      });
       dispatchAnim({
         type: 'HYPOTHESIS_REFUTED',
         agent: 'reed',
-        actionLabel: `Refuted ${step.refuteHypothesis.id} on probe #${entry.seq}`,
+        actionLabel: `Refuted ${step.refuteHypothesis.id} on probe #${finalEntry.seq}`,
       });
-    } else if (step.supportHypothesis) {
-      setHypotheses((prev) =>
-        prev.map((h) =>
-          h.id === step.supportHypothesis!.id
-            ? {
-                ...h,
-                status: 'SUPPORTED',
-                supportedCount: h.supportedCount + 1,
-              }
-            : h
-        )
-      );
-      if (!step.discoverState && step.stepNumber <= 28) {
+    } else if (step.supportHypothesisId) {
+      const targetHypId = step.supportHypothesisId;
+      setHypotheses((prev) => {
+        const next = prev.map((h) => {
+          if (h.id !== targetHypId) return h;
+          const seqs = h.supportedByProbeSeqs.includes(finalEntry.seq)
+            ? h.supportedByProbeSeqs
+            : [...h.supportedByProbeSeqs, finalEntry.seq];
+          return {
+            ...h,
+            status: 'SUPPORTED' as const,
+            supportedByProbeSeqs: seqs,
+            supportedCount: seqs.length,
+          };
+        });
+        hypothesesRef.current = next;
+        return next;
+      });
+      if (!step.discoverState) {
         dispatchAnim({
           type: 'HYPOTHESIS_SUPPORTED',
-          agent: step.agentFocus,
-          actionLabel: `Confirmed ${step.purposeTag}`,
+          agent: 'reed',
+          actionLabel: `Supported ${targetHypId} via #${finalEntry.seq}`,
         });
       }
     }
 
-    stepCursorRef.current = idx + 1;
-
-    // Schedule next probe
-    const nextDelay = step.stepNumber <= 28 ? Math.round(180 * delayScale) : Math.round(95 * delayScale);
+    // Schedule next adaptive assignment
+    const nextDelay = Math.round(135 * delayScale);
     window.setTimeout(() => {
       if (runStatusRef.current === 'RUNNING') {
         executeNextProbeRef.current();
@@ -467,10 +514,10 @@ export default function App() {
     const spec = generateProtocolSpec(seedWord);
     setCompiledTarget(spec);
     targetRef.current = new BlackBoxTarget(spec);
-    planRef.current = [];
-    stepCursorRef.current = 0;
+    plannerRef.current = null;
     loggedProbesRef.current = [];
     knowledgeRef.current = createEmptyKnowledge();
+    hypothesesRef.current = [];
     setKnowledge(createEmptyKnowledge());
     setHypotheses([]);
     setDiscoveredStates(['S0_IDLE']);
@@ -492,7 +539,7 @@ export default function App() {
     chainRef.current = [genesis];
     setChain([genesis]);
     setLatestGeminiReading(
-      `GENESIS block sealed for "${spec.seedWord}". Source deleted; port :9090 listening with 0 bytes read.`
+      `GENESIS block sealed for "${spec.seedWord}". Source deleted; port :9090 listening with 0 bytes read. Protocol fields currently UNKNOWN.`
     );
     dispatchAnim({ type: 'APP_READY' });
   };
@@ -501,10 +548,10 @@ export default function App() {
   const handleStartInvestigation = () => {
     if (!compiledTarget) return;
     targetRef.current = new BlackBoxTarget(compiledTarget);
-    planRef.current = buildDiscoveryPlan(compiledTarget, probeBudget);
-    stepCursorRef.current = 0;
+    plannerRef.current = new AdaptiveDiscoveryPlanner(compiledTarget, probeBudget);
     loggedProbesRef.current = [];
     knowledgeRef.current = createEmptyKnowledge();
+    hypothesesRef.current = [];
     setKnowledge(createEmptyKnowledge());
     setHypotheses([]);
     setDiscoveredStates(['S0_IDLE']);
@@ -625,7 +672,7 @@ export default function App() {
 
     const freezeEntry = appendEvidenceEntry(chainRef.current, {
       type: 'FREEZE_COMMIT',
-      agent: 'DOOM',
+      agent: 'SUPERVISOR',
       summary: `MODEL FREEZE sealed · REPLICA ${py.hash.slice(0, 12)} · POST-COMMIT SEED ${seed.slice(0, 12)}`,
       purposeTag: 'FREEZE',
       verdict: 'SUPPORTED',
@@ -653,7 +700,7 @@ export default function App() {
       const runBatch = () => {
         const ev = evaluatorRef.current;
         if (!ev) return;
-        const batchSize = pacingRef.current === '0.5x' ? 250 : 500;
+        const batchSize = pacingRef.current === '0.5x' ? 500 : 1000;
         const summary = ev.stepBatch(batchSize);
         setEvalSummary(summary);
         setHeatmapTick((t) => t + 1);
@@ -663,7 +710,7 @@ export default function App() {
         });
 
         if (!ev.isComplete()) {
-          window.setTimeout(runBatch, pacingRef.current === '0.5x' ? 75 : 38);
+          window.setTimeout(runBatch, pacingRef.current === '0.5x' ? 55 : 24);
         } else {
           setEvalRunning(false);
           if (summary.verdict === 'VERIFIED') {
@@ -674,7 +721,7 @@ export default function App() {
         }
       };
       runBatch();
-    }, 320);
+    }, 280);
   };
 
   // Artifact Downloads (guaranteed zero API key exposure)
@@ -701,7 +748,23 @@ export default function App() {
       replicaHash: replicaArtifact?.hash ?? null,
       specHash: specArtifact?.hash ?? null,
       postCommitSeed,
+      crew: {
+        supervisor: 'Doom (SUPERVISOR)',
+        prober: 'Thor (PROBER)',
+        analyst: 'Reed (ANALYST)',
+      },
+      adaptiveStats: plannerRef.current
+        ? {
+            maxBudget: plannerRef.current.maxBudget,
+            probesExecuted: plannerRef.current.probesExecuted,
+            probesSkipped: plannerRef.current.probesSkipped,
+            probesSaved: plannerRef.current.getProbesSaved(),
+            stoppedEarly: plannerRef.current.stoppedEarly,
+            stopReason: plannerRef.current.stopReason,
+          }
+        : null,
       chainIntegrity: verifyHashChain(chainRef.current),
+      groundingAudit: auditZeroHallucinationInvariants(chainRef.current, hypothesesRef.current),
       verdict: evalSummary
         ? {
             decision: evalSummary.verdict,

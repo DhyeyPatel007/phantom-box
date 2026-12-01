@@ -1,15 +1,21 @@
 /**
- * Deterministic Event-Driven Animation State Machine for PHANTOM-BOX.
+ * Deterministic Event-Driven Animation State Machine for PHANTOM-BOX (3-Agent Crew).
+ *
+ * 3-Agent Hierarchy:
+ * - SUPERVISOR (Doom): owns the adaptive plan, assigns every probe, audits evidence chain,
+ *   decides freeze, presents the evaluator's verdict. NEVER sends a probe itself.
+ * - EMPLOYEE 1 — PROBER (Thor): executes framing, checksum, state, and trigger probes against
+ *   port :9090 and logs raw TX/RX evidence.
+ * - EMPLOYEE 2 — ANALYST (Reed): maintains hypotheses, runs falsification strictly from logged
+ *   evidence, and builds the replica from discovered knowledge only.
  *
  * CRITICAL RULE: Motion communicates state (backend/simulator events only, never decoration).
  * - Enforces 1.2s non-critical cooldown per agent
  * - Applies deterministic ±15% duration jitter per dispatch
- * - Supports Reduced Motion mode (disables spatial movement, keeps static status badges)
- * - Supports character poke squish (240ms) + character-specific quip (never alters HINTS: 0)
- * - Tracks per-agent inspector telemetry (current task, last 3 actions, raw prompt/token telemetry)
+ * - Supports Reduced Motion mode
  */
 
-export type AgentId = 'thor' | 'tony' | 'reed' | 'doom';
+export type AgentId = 'doom' | 'thor' | 'reed';
 
 export type AnimationName =
   | 'agent_idle'
@@ -60,6 +66,7 @@ export interface AgentTelemetry {
   name: string;
   role: string;
   shortRole: string;
+  crewTitle: 'SUPERVISOR' | 'PROBER' | 'ANALYST';
   accentColor: string;
   imagePath: string;
   animation: AnimationName;
@@ -122,32 +129,26 @@ const CRITICAL_EVENTS = new Set<BackendAnimEventType>([
 ]);
 
 export const AGENT_QUIPS: Record<AgentId, string[]> = {
-  thor: [
-    'Mjolnir sends clean hex frames, not hints. HINTS stays 0.',
-    'Port :9090 felt that probe. Still zero source bytes read.',
-    'Another socket strike logged into the SHA-256 chain.',
+  doom: [
+    'Supervisor owns the plan, assigns probes, and audits the chain—never touches the wire.',
+    'Three gatekeeper checks. Zero unexplained probes. Freeze proceeds only on proof.',
+    'The independent Evaluator seals the verdict; Doom merely presents the result.',
   ],
-  tony: [
-    'Bit-rotation checksum? Cute. Give me two more bit-flips.',
-    'My arc reactor runs cleaner than this undocumented header.',
-    'Zero hints needed—differential byte analysis never lies.',
+  thor: [
+    'Prober executes framing, checksum, state, and trigger probes—raw TX/RX logged every time.',
+    'Port :9090 felt that probe. Still zero source bytes read and HINTS stays 0.',
+    'Every socket strike chains straight into SHA-256 evidence.',
   ],
   reed: [
-    'We falsify H1 before trusting H2. Strict Popperian protocol science.',
-    'Every state transition must survive 10,000 unseen held-out sessions.',
-    'Check the falsification log—every hypothesis earns its place.',
-  ],
-  doom: [
-    'Doom does not issue verdicts. Only the Evaluator seals fate.',
-    'Three gatekeeper checks. Zero unexplained probes. Acceptable.',
-    'Do not poke Doom while auditing the replica hash.',
+    'Analyst grounds every hypothesis in logged probe numbers. Unprobed facts stay UNKNOWN.',
+    'We falsify H1 before trusting H2. Zero speculation enters replica.py.',
+    'Adaptive planning skips redundant probes once a fact is proven by evidence.',
   ],
 };
 
 function deterministicJitterMs(baseMs: number, seed: number): number {
-  // Deterministic ±15% duration jitter based on monotonic counter
-  const hash = ((seed * 2654435761) >>> 0) / 0xffffffff; // 0..1
-  const factor = 0.85 + hash * 0.30; // 0.85 .. 1.15
+  const hash = ((seed * 2654435761) >>> 0) / 0xffffffff;
+  const factor = 0.85 + hash * 0.30;
   return Math.round(baseMs * factor);
 }
 
@@ -159,11 +160,31 @@ function pushAction(prev: string[], action: string): string[] {
 export function createInitialStageState(): StageAnimState {
   return {
     agents: {
+      doom: {
+        id: 'doom',
+        name: 'Doom',
+        role: 'Supervisor · Plan, Audit & Freeze',
+        shortRole: 'Supervisor',
+        crewTitle: 'SUPERVISOR',
+        accentColor: '#166534',
+        imagePath: '/assets/aistudio/doom_1fff8ad7.png',
+        animation: 'agent_idle',
+        animationKey: 1,
+        durationMs: 2900,
+        lastNonCriticalAtMs: -9999,
+        liveAction: 'Owns plan · auditing chain',
+        currentTask: 'Owns adaptive discovery plan, assigns probes, audits evidence, decides Freeze.',
+        lastActions: ['Adaptive plan staged', 'Chain auditor armed', 'Zero-probe isolation active'],
+        promptTelemetry: { lastPrompt: '—', totalTokens: 0, lastLatencyMs: 0, calls: 0 },
+        quip: null,
+        pokeKey: 0,
+      },
       thor: {
         id: 'thor',
         name: 'Thor',
-        role: 'Senior Socket Developer',
-        shortRole: 'Socket Prober',
+        role: 'Employee 1 · PROBER',
+        shortRole: 'Prober',
+        crewTitle: 'PROBER',
         accentColor: '#3B5978',
         imagePath: '/assets/aistudio/thor_070c0eca.png',
         animation: 'agent_idle',
@@ -171,26 +192,8 @@ export function createInitialStageState(): StageAnimState {
         durationMs: 2600,
         lastNonCriticalAtMs: -9999,
         liveAction: 'Standing by at port :9090',
-        currentTask: 'Awaiting compiled binary target socket.',
-        lastActions: ['Socket conduit calibrated', 'TX/RX packet capture ready', 'HINTS: 0 lock verified'],
-        promptTelemetry: { lastPrompt: '—', totalTokens: 0, lastLatencyMs: 0, calls: 0 },
-        quip: null,
-        pokeKey: 0,
-      },
-      tony: {
-        id: 'tony',
-        name: 'Tony',
-        role: 'Checksum & Bit-Flip Specialist',
-        shortRole: 'Checksum Lab',
-        accentColor: '#B91C1C',
-        imagePath: '/assets/aistudio/tony_81703c83.png',
-        animation: 'agent_idle',
-        animationKey: 1,
-        durationMs: 2780,
-        lastNonCriticalAtMs: -9999,
-        liveAction: 'Calibrating differential probes',
-        currentTask: 'Ready to craft bit-flip & checksum falsification frames.',
-        lastActions: ['XOR/rotl8 analyzer primed', 'Frame diff highlighter active', 'Payload fuzzer staged'],
+        currentTask: 'Executes framing, checksum, state, and trigger probes and logs raw TX/RX evidence.',
+        lastActions: ['Socket conduit calibrated', 'Bit-flip & trigger harness ready', 'HINTS: 0 lock verified'],
         promptTelemetry: { lastPrompt: '—', totalTokens: 0, lastLatencyMs: 0, calls: 0 },
         quip: null,
         pokeKey: 0,
@@ -198,35 +201,18 @@ export function createInitialStageState(): StageAnimState {
       reed: {
         id: 'reed',
         name: 'Reed',
-        role: 'Lead Protocol Strategist',
-        shortRole: 'Lead Strategist',
+        role: 'Employee 2 · ANALYST',
+        shortRole: 'Analyst',
+        crewTitle: 'ANALYST',
         accentColor: '#1D4ED8',
         imagePath: '/assets/aistudio/reed_fea94275.png',
         animation: 'agent_idle',
         animationKey: 1,
         durationMs: 2450,
         lastNonCriticalAtMs: -9999,
-        liveAction: 'Awaiting hypothesis briefing',
-        currentTask: 'Prepared to design competing hypotheses H1 vs. H2.',
-        lastActions: ['FSM graph workspace initialized', 'Falsification ledger cleared', 'Zero-hint protocol bound'],
-        promptTelemetry: { lastPrompt: '—', totalTokens: 0, lastLatencyMs: 0, calls: 0 },
-        quip: null,
-        pokeKey: 0,
-      },
-      doom: {
-        id: 'doom',
-        name: 'Doom',
-        role: 'Freeze Gatekeeper Supervisor',
-        shortRole: 'Gatekeeper',
-        accentColor: '#166534',
-        imagePath: '/assets/aistudio/doom_1fff8ad7.png',
-        animation: 'agent_idle',
-        animationKey: 1,
-        durationMs: 2900,
-        lastNonCriticalAtMs: -9999,
-        liveAction: 'Surveying the lab floor',
-        currentTask: 'Enforcing deterministic 3-point Freeze gatekeeper checklist.',
-        lastActions: ['Mezzanine audit dais active', 'MODEL FREEZE seal armed', 'Independent evaluator isolated'],
+        liveAction: 'Awaiting logged TX/RX evidence',
+        currentTask: 'Maintains hypotheses, runs empirical falsification, builds replica from discovered facts only.',
+        lastActions: ['FSM graph workspace initialized', 'Falsification ledger cleared', 'Zero-hallucination guard active'],
         promptTelemetry: { lastPrompt: '—', totalTokens: 0, lastLatencyMs: 0, calls: 0 },
         quip: null,
         pokeKey: 0,
@@ -245,10 +231,9 @@ export function createInitialStageState(): StageAnimState {
 export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent): StageAnimState {
   const isCritical = CRITICAL_EVENTS.has(event.type);
   const nextAgents: Record<AgentId, AgentTelemetry> = {
-    thor: { ...state.agents.thor },
-    tony: { ...state.agents.tony },
-    reed: { ...state.agents.reed },
     doom: { ...state.agents.doom },
+    thor: { ...state.agents.thor },
+    reed: { ...state.agents.reed },
   };
 
   const applyAnim = (
@@ -261,7 +246,6 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
     const a = nextAgents[id];
     const cooledDown = event.timestampMs - a.lastNonCriticalAtMs >= NON_CRITICAL_COOLDOWN_MS;
     if (!isCritical && !force && !cooledDown && a.animation !== 'agent_idle') {
-      // Respect 1.2s non-critical cooldown, still update label/telemetry cleanly
       if (liveAction) a.liveAction = liveAction;
       if (task) a.currentTask = task;
       return;
@@ -298,7 +282,7 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
 
   switch (event.type) {
     case 'APP_READY': {
-      (['thor', 'tony', 'reed', 'doom'] as AgentId[]).forEach((id) => {
+      (['doom', 'thor', 'reed'] as AgentId[]).forEach((id) => {
         applyAnim(id, 'agent_idle', undefined, undefined, true);
       });
       cableDirection = 'idle';
@@ -317,7 +301,13 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
     }
 
     case 'RUN_ACTIVE': {
-      applyAnim('doom', 'doom_preside_and_scan', 'Auditing live discovery run', 'Presiding from mezzanine dais; verifying zero-hint discipline.', true);
+      applyAnim(
+        'doom',
+        'doom_preside_and_scan',
+        event.actionLabel ?? 'Assigning adaptive probe plan & auditing chain',
+        'Presiding from mezzanine dais; assigning probes to Prober and auditing SHA-256 chain.',
+        true
+      );
       break;
     }
 
@@ -326,8 +316,8 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
       applyAnim(
         thinker,
         'agent_thinking',
-        event.actionLabel ?? 'Querying Gemini for protocol analysis',
-        'Synthesizing competing hypotheses from observed TX/RX hex frames.'
+        event.actionLabel ?? 'Decision-point Gemini analysis',
+        'Synthesizing grounded hypothesis update from logged TX/RX evidence.'
       );
       break;
     }
@@ -337,8 +327,8 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
       applyAnim(
         thinker,
         'agent_idle',
-        event.actionLabel ?? 'Parsed structured protocol reading',
-        'Ready to validate next hypothesis against live black-box socket.'
+        event.actionLabel ?? 'Grounded reading verified',
+        'Verified analysis against logged bytes; updating hypothesis ledger.'
       );
       break;
     }
@@ -347,28 +337,35 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
       applyAnim(
         'reed',
         'agent_working_hop',
-        event.actionLabel ?? 'Drafted competing hypothesis',
-        'Formulating falsifiable checksum & state-transition predictions.'
+        event.actionLabel ?? 'Analyst drafted hypothesis from evidence',
+        'Formulating falsifiable prediction grounded strictly in observed frames.'
       );
       break;
     }
 
     case 'PROBE_CRAFTED': {
+      // Supervisor assigns probe; Prober prepares frame
       applyAnim(
-        'tony',
+        'doom',
+        'doom_preside_and_scan',
+        event.actionLabel ? `Assigned: ${event.actionLabel}` : 'Assigned next adaptive probe'
+      );
+      applyAnim(
+        'thor',
         'agent_working_hop',
-        event.actionLabel ?? 'Crafted bit-flip & checksum probe',
-        'Engineering minimal hex frame to discriminate between active hypotheses.'
+        event.actionLabel ?? 'Prepared framing/checksum probe',
+        'Staging assigned binary frame for port :9090.'
       );
       break;
     }
 
     case 'PROBE_TX_SENT': {
+      // Only Prober (Thor) sends probes — Supervisor never touches the socket
       applyAnim(
         'thor',
         'thor_probe_strike',
-        event.actionLabel ?? 'Dispatched hex frame to :9090',
-        'Executing live socket probe against compiled black-box binary.',
+        event.actionLabel ?? 'Prober dispatched TX frame to :9090',
+        'Executing live socket probe and capturing raw wire bytes.',
         true
       );
       cablePulseKey = state.cablePulseKey + 1;
@@ -379,52 +376,45 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
     case 'PROBE_RX_RECEIVED': {
       cablePulseKey = state.cablePulseKey + 1;
       cableDirection = 'rx';
-      nextAgents.thor.liveAction = event.actionLabel ?? 'Captured RX hex response';
+      nextAgents.thor.liveAction = event.actionLabel ?? 'Logged raw RX hex frame';
       nextAgents.thor.lastActions = pushAction(nextAgents.thor.lastActions, nextAgents.thor.liveAction);
       break;
     }
 
     case 'HYPOTHESIS_REFUTED': {
-      const affected = event.agent ?? 'reed';
       applyAnim(
-        affected,
+        'reed',
         'agent_refuted_shake',
-        event.actionLabel ?? 'Hypothesis refuted by socket RX',
-        'Logging falsification evidence and revising protocol model.',
+        event.actionLabel ?? 'Hypothesis refuted by logged RX',
+        'Recorded falsifying probe seq in ledger and pruned invalid model.',
         true
       );
-      applyAnim('tony', 'agent_refuted_shake', 'Checksum mismatch detected', undefined, true);
       break;
     }
 
     case 'HYPOTHESIS_SUPPORTED':
     case 'FSM_STATE_DISCOVERED': {
-      const target = event.agent ?? 'reed';
       applyAnim(
-        target,
+        'reed',
         'agent_supported_hop',
-        event.actionLabel ?? 'Locked verified protocol transition',
-        'Integrating confirmed state/checksum invariant into replica model.',
+        event.actionLabel ?? 'Locked evidence-backed invariant',
+        'Integrated proven behavior into discovered replica model.',
         true
       );
-      applyAnim(
-        'tony',
-        'agent_supported_hop',
-        event.type === 'FSM_STATE_DISCOVERED' ? 'New FSM state confirmed' : 'Formula match confirmed',
-        undefined,
-        true
-      );
+      if (event.type === 'FSM_STATE_DISCOVERED') {
+        applyAnim('thor', 'agent_supported_hop', 'Confirmed state transition on wire', undefined, true);
+      }
       break;
     }
 
     case 'MODEL_FROZEN': {
       freezeStampActive = true;
       freezeStampKey = state.freezeStampKey + 1;
-      (['thor', 'tony', 'reed', 'doom'] as AgentId[]).forEach((id) => {
+      (['doom', 'thor', 'reed'] as AgentId[]).forEach((id) => {
         applyAnim(
           id,
           'frozen_locked',
-          id === 'doom' ? 'MODEL FREEZE seal slammed' : 'Frozen — zero edits permitted',
+          id === 'doom' ? 'Supervisor sealed MODEL FREEZE' : 'Frozen — zero edits permitted',
           'Artifact cryptographically locked for post-commit evaluation.',
           true
         );
@@ -437,37 +427,35 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
       applyAnim(
         'doom',
         'doom_preside_and_scan',
-        'Monitoring 10,000-case evaluation grid',
-        'Auditing independent evaluator stream across uniform + boundary sessions.',
+        'Auditing 10,000-case evaluation grid',
+        'Monitoring independent evaluator across uniform and boundary sessions.',
         true
       );
       break;
     }
 
     case 'EVAL_BATCH_TICK': {
-      nextAgents.doom.liveAction = event.actionLabel ?? 'Scanning held-out heatmap batch';
+      nextAgents.doom.liveAction = event.actionLabel ?? 'Auditing held-out heatmap batch';
       break;
     }
 
     case 'VERDICT_VERIFIED': {
-      // Fires ONLY when the independent evaluator confirms pass
       vaultWheelReleased = true;
       vaultWheelKey = state.vaultWheelKey + 1;
-      applyAnim('thor', 'victory_jump', 'Verdict VERIFIED — Vault unlocked', '10,000-session equivalence confirmed.', true);
-      applyAnim('tony', 'victory_jump', 'Checksum replica proven byte-exact', 'Zero unexplained divergence.', true);
-      applyAnim('reed', 'victory_jump', 'Protocol model verified', 'Behavioral equivalence proven.', true);
-      applyAnim('doom', 'doom_approving_nod', 'Evaluator verdict acknowledged', 'Acceptable outcome.', true);
+      applyAnim('thor', 'victory_jump', 'Prober evidence verified', 'All logged wire behavior matched.', true);
+      applyAnim('reed', 'victory_jump', 'Analyst replica proven byte-exact', '10,000-session equivalence confirmed.', true);
+      applyAnim('doom', 'doom_approving_nod', 'Supervisor presenting VERIFIED verdict', 'Independent evaluator confirmed pass.', true);
       break;
     }
 
     case 'VERDICT_NOT_PROVEN': {
       vaultWheelReleased = false;
-      (['thor', 'tony', 'reed', 'doom'] as AgentId[]).forEach((id) => {
+      (['doom', 'thor', 'reed'] as AgentId[]).forEach((id) => {
         applyAnim(
           id,
           'verdict_fail_slump',
-          'Verdict NOT PROVEN — failures exposed',
-          'Held-out sessions revealed unresolved behavioral discrepancies.',
+          id === 'doom' ? 'Supervisor presenting NOT PROVEN verdict' : 'Verdict NOT PROVEN — failures exposed',
+          'Held-out sessions exposed unresolved behavioral discrepancies.',
           true
         );
       });
@@ -475,7 +463,7 @@ export function reduceStageAnim(state: StageAnimState, event: BackendAnimEvent):
     }
 
     case 'PROVIDER_ERROR': {
-      (['thor', 'tony', 'reed', 'doom'] as AgentId[]).forEach((id) => {
+      (['doom', 'thor', 'reed'] as AgentId[]).forEach((id) => {
         applyAnim(
           id,
           'provider_error_tilt',

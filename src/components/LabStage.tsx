@@ -123,20 +123,12 @@ export const LabStage: React.FC<LabStageProps> = ({
           />
         </div>
 
-        {/* Floor Agents: Reed, Tony, Thor */}
-        <div className="relative z-10 flex items-end gap-5 pl-1 pb-1">
+        {/* Floor Employees: Reed (Analyst) & Thor (Prober) */}
+        <div className="relative z-10 flex items-end gap-8 pl-2 pb-1">
           <CharacterSprite
             agent={stageState.agents.reed}
-            heightPx={118}
-            staggerDelayMs={180}
-            reducedMotion={reducedMotion}
-            onPoke={onPoke}
-            onPeek={onPeek}
-          />
-          <CharacterSprite
-            agent={stageState.agents.tony}
-            heightPx={118}
-            staggerDelayMs={90}
+            heightPx={120}
+            staggerDelayMs={120}
             reducedMotion={reducedMotion}
             onPoke={onPoke}
             onPeek={onPeek}
@@ -281,9 +273,9 @@ export const LabStage: React.FC<LabStageProps> = ({
         </div>
       </div>
 
-      {/* Compact 4-Agent 1-Line Status Bar */}
-      <div className="border-t border-[#DFDFD8] bg-[#FFFFFF] px-3 py-1.5 grid grid-cols-4 gap-2 text-[11px]">
-        {(['reed', 'tony', 'thor', 'doom'] as AgentId[]).map((id) => {
+      {/* Compact 3-Agent 1-Line Status Bar */}
+      <div className="border-t border-[#DFDFD8] bg-[#FFFFFF] px-3 py-1.5 grid grid-cols-3 gap-2 text-[11px]">
+        {(['doom', 'thor', 'reed'] as AgentId[]).map((id) => {
           const a = stageState.agents[id];
           return (
             <button
