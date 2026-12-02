@@ -12,6 +12,8 @@ interface LabStageProps {
   probesSent: number;
   probeBudget: number;
   targetPort?: number;
+  targetLabel?: string;
+  targetMode?: 'GENERATED' | 'REAL_DEVICE';
   frozen: boolean;
   onPoke: (id: AgentId) => void;
   onPeek: (id: AgentId) => void;
@@ -25,10 +27,13 @@ export const LabStage: React.FC<LabStageProps> = ({
   probesSent,
   probeBudget,
   targetPort = 9090,
+  targetLabel,
+  targetMode = 'GENERATED',
   frozen,
   onPoke,
   onPeek,
 }) => {
+  const endpointText = targetLabel ?? `:${targetPort}`;
   if (skepticView) {
     return (
       <div
@@ -47,7 +52,7 @@ export const LabStage: React.FC<LabStageProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0 font-mono-tabular text-[11px] text-[#3F3F3B]">
-          <span>PORT :{targetPort}</span>
+          <span>{targetMode === 'REAL_DEVICE' ? `REAL ${endpointText}` : `PORT ${endpointText}`}</span>
           <span>·</span>
           <span>STATE {activeFsmState}</span>
           <span>·</span>
@@ -77,7 +82,7 @@ export const LabStage: React.FC<LabStageProps> = ({
           </span>
           <span className="text-[#DFDFD8]">·</span>
           <span className="font-mono-tabular text-[11px] font-semibold text-[#141413]">
-            TARGET :{targetPort}
+            {targetMode === 'REAL_DEVICE' ? `REAL DEVICE ${endpointText}` : `TARGET ${endpointText}`}
           </span>
           <span className="text-[#DFDFD8]">·</span>
           <span className="font-mono-tabular text-[11px] text-[#3F3F3B]">

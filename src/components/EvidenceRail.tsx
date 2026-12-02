@@ -314,6 +314,11 @@ export const EvidenceRail: React.FC<EvidenceRailProps> = ({
                     <span className="font-mono-tabular text-[11px] font-bold text-[#141413]">
                       #{String(entry.seq).padStart(2, '0')}
                     </span>
+                    {entry.evidenceId && entry.evidenceId !== entry.purposeTag && (
+                      <span className="font-mono-tabular text-[10px] font-bold text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
+                        {entry.evidenceId}
+                      </span>
+                    )}
                     {entry.purposeTag && (
                       <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-wide text-[#3F3F3B] bg-[#EFEFEA] px-1.5 py-0.5 rounded">
                         {entry.purposeTag}
@@ -429,6 +434,23 @@ export const EvidenceRail: React.FC<EvidenceRailProps> = ({
                 )}
 
                 <p className="mt-1 text-[12px] text-[#3F3F3B] leading-snug">{entry.summary}</p>
+
+                {entry.observation && (
+                  <div className="mt-1 rounded border border-[#DFDFD8] bg-[#FAFAF8] px-2 py-1 font-mono-tabular text-[10.5px] text-[#3F3F3B] space-y-0.5">
+                    <div>
+                      <span className="font-semibold text-[#141413]">CHANGE:</span> {entry.observation.variableChanged}
+                    </div>
+                    <div>
+                      <span className="font-semibold text-[#141413]">EXPECT:</span> {entry.observation.expected}
+                    </div>
+                  </div>
+                )}
+
+                {entry.citedEvidenceIds && entry.citedEvidenceIds.length > 0 && (
+                  <div className="mt-1 font-mono-tabular text-[10px] text-[#1D4ED8]">
+                    CITES: {entry.citedEvidenceIds.join(', ')}
+                  </div>
+                )}
               </div>
             );
           })

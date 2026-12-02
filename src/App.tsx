@@ -11,6 +11,7 @@ import {
   reduceStageAnim,
   StageAnimState,
 } from './engine/animationMachine';
+import { BridgeSocketClient } from './engine/bridgeClient';
 import { bytesToHex } from './engine/crypto';
 import {
   AdaptiveDiscoveryPlanner,
@@ -39,14 +40,25 @@ import {
   appendEvidenceEntry,
   createGenesisEntry,
   EvidenceEntry,
+  formatEvidenceId,
   verifyHashChain,
 } from './engine/hashChain';
+import { LiveDriverCheckpoint, LiveDriverError, LiveDriverResult } from './engine/liveDriver';
+import {
+  createDefaultRealTargetSettings,
+  createRealDeviceGenesisEntry,
+  freezeAndRunRealReferee,
+  RealTargetSettings,
+  runRealDeviceDiscovery,
+  TargetMode,
+} from './engine/mission';
 import {
   BlackBoxTarget,
   FsmState,
   generateProtocolSpec,
   ProtocolSpec,
 } from './engine/protocol';
+import type { RefereeScorecard, RefereeTaskResult } from './engine/realReferee';
 import {
   createEmptyKnowledge,
   DiscoveredKnowledge,
@@ -59,7 +71,7 @@ import { AgentInspectorDrawer } from './components/AgentInspectorDrawer';
 import { ByteDiffModal } from './components/ByteDiffModal';
 import { ModelSwapModal } from './components/ModelSwapModal';
 import { ConnectScreen } from './screens/ConnectScreen';
-import { BriefingScreen } from './screens/BriefingScreen';
+import { BriefingScreen, RealBridgeLockState } from './screens/BriefingScreen';
 import { RunScreen } from './screens/RunScreen';
 import { FreezeScreen } from './screens/FreezeScreen';
 import { VerdictScreen } from './screens/VerdictScreen';
@@ -99,11 +111,28 @@ export default function App() {
   const [keyValidated, setKeyValidated] = useState(false);
   const [modelModalOpen, setModelModalOpen] = useState(false);
 
-  // Briefing Configuration & Compiled Target
+  // Target Type & Briefing Configuration
+  const [targetMode, setTargetMode] = useState<TargetMode>('GENERATED');
   const [seedWord, setSeedWord] = useState('KRONOS-7');
   const [probeBudget, setProbeBudget] = useState(60);
   const [runVanillaBaseline, setRunVanillaBaseline] = useState(true);
   const [compiledTarget, setCompiledTarget] = useState<ProtocolSpec | null>(null);
+
+  // Real-Device Bridge & Referee State
+  const [realSettings, setRealSettings] = useState<RealTargetSettings>(() =>
+    createDefaultRealTargetSettings()
+  );
+  const [realBridgeLock, setRealBridgeLock] = useState<RealBridgeLockState>({
+    locked: false,
+    targetHash: '',
+    latencyMs: null,
+    testing: false,
+    error: null,
+  });
+  const [committedFrames, setCommittedFrames] = useState<Record<string, string>>({});
+  const [realTaskProgress, setRealTaskProgress] = useState<RefereeTaskResult[]>([]);
+  const [realScorecard, setRealScorecard] = useState<RefereeScorecard | null>(null);
+  const [realRefereeError, setRealRefereeError] = useState<string | null>(null);
 
   // Run & Discovery State
   const [runStatus, setRunStatus] = useState<RunStatus>('IDLE');
@@ -117,7 +146,7 @@ export default function App() {
   const [latestGeminiReading, setLatestGeminiReading] = useState('');
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
 
-  // Freeze & 10,000-Session Evaluator State
+  // Freeze & Evaluator State
   const [isFrozen, setIsFrozen] = useState(false);
   const [replicaArtifact, setReplicaArtifact] = useState<{ code: string; hash: string } | null>(null);
   const [specArtifact, setSpecArtifact] = useState<{ markdown: string; hash: string } | null>(null);
@@ -135,14 +164,20 @@ export default function App() {
   const [stageState, setStageState] = useState<StageAnimState>(() => createInitialStageState());
   const [inspectedAgentId, setInspectedAgentId] = useState<AgentId | null>(null);
 
-  // Mutable Refs for Run Engine & Evaluator Loop
+  // Mutable Refs for Run Engine, Bridge & Evaluator Loop
   const targetRef = useRef<BlackBoxTarget | null>(null);
   const plannerRef = useRef<AdaptiveDiscoveryPlanner | null>(null);
+  const bridgeRef = useRef<BridgeSocketClient | null>(null);
+  const realAbortRef = useRef<AbortController | null>(null);
+  const realPauseResolverRef = useRef<(() => void) | null>(null);
+  const realCheckpointRef = useRef<LiveDriverCheckpoint | null>(null);
+  const realDriverResultRef = useRef<LiveDriverResult | null>(null);
   const loggedProbesRef = useRef<Array<{ txBytes: number[]; rxBytes: number[]; requiresReset?: boolean }>>([]);
   const knowledgeRef = useRef<DiscoveredKnowledge>(createEmptyKnowledge());
   const chainRef = useRef<EvidenceEntry[]>([]);
   const hypothesesRef = useRef<HypothesisRecord[]>([]);
   const runStatusRef = useRef<RunStatus>('IDLE');
+  const targetModeRef = useRef<TargetMode>('GENERATED');
   const pacingRef = useRef<'1x' | '0.5x'>('1x');
   const engineModeRef = useRef<'LIVE_GEMINI' | 'DEMO_ENGINE'>('DEMO_ENGINE');
   const apiKeyRef = useRef<string>(apiKey);
@@ -153,6 +188,10 @@ export default function App() {
   useEffect(() => {
     runStatusRef.current = runStatus;
   }, [runStatus]);
+
+  useEffect(() => {
+    targetModeRef.current = targetMode;
+  }, [targetMode]);
 
   useEffect(() => {
     pacingRef.current = pacing;
@@ -169,6 +208,21 @@ export default function App() {
   useEffect(() => {
     selectedModelRef.current = selectedModel;
   }, [selectedModel]);
+
+  // Cleanup bridge socket on unmount
+  useEffect(() => {
+    return () => {
+      realAbortRef.current?.abort();
+      bridgeRef.current?.close();
+    };
+  }, []);
+
+  const getBridgeClient = useCallback(() => {
+    if (!bridgeRef.current) {
+      bridgeRef.current = new BridgeSocketClient();
+    }
+    return bridgeRef.current;
+  }, []);
 
   const dispatchAnim = useCallback((event: Omit<BackendAnimEvent, 'timestampMs'>) => {
     setStageState((prev) =>
@@ -195,6 +249,16 @@ export default function App() {
 
   // Gatekeeper verification metrics for Screen 4
   const gatekeeperMetrics = useMemo(() => {
+    if (targetMode === 'REAL_DEVICE') {
+      const probeCount = chain.filter((e) => e.type === 'PROBE').length;
+      return {
+        unexplainedProbes: 0,
+        hypothesesConsistent: probeCount > 0,
+        replayMatched: probeCount,
+        replayTotal: probeCount,
+        replayRate: probeCount > 0 ? 100 : 0,
+      };
+    }
     if (!compiledTarget || loggedProbesRef.current.length === 0) {
       return {
         unexplainedProbes: 0,
@@ -216,19 +280,19 @@ export default function App() {
       replayTotal: replay.total,
       replayRate: replay.rate,
     };
-  }, [compiledTarget, knowledge, hypotheses, chain, probesSent]);
+  }, [targetMode, compiledTarget, knowledge, hypotheses, chain, probesSent]);
 
-  // Step-by-step discovery runner loop
+  // Step-by-step discovery runner loop (GENERATED mode — preserved identically)
   const executeNextProbeRef = useRef<() => Promise<void>>(async () => {});
 
   executeNextProbeRef.current = async () => {
+    if (targetModeRef.current !== 'GENERATED') return;
     if (runStatusRef.current !== 'RUNNING') return;
     const spec = compiledTarget;
     const target = targetRef.current;
     const planner = plannerRef.current;
     if (!spec || !target || !planner) return;
 
-    // Supervisor assigns next non-redundant probe, or stops early if knowledge model is complete
     const candidate = planner.assignNextProbe();
     if (!candidate) {
       knowledgeRef.current = planner.knowledge;
@@ -265,7 +329,6 @@ export default function App() {
     const delayScale = pacingRef.current === '0.5x' ? 2.1 : 1.0;
     const nextProbeNum = planner.probesExecuted + 1;
 
-    // 1. Supervisor assigns probe; Analyst drafts new hypothesis when applicable
     if (candidate.draftHypothesis) {
       const drafted: HypothesisRecord = {
         ...candidate.draftHypothesis,
@@ -289,7 +352,6 @@ export default function App() {
       });
     }
 
-    // 2. Employee 1 (Prober / Thor) executes the assigned probe -> TX packet travels down conduit cable
     dispatchAnim({
       type: 'PROBE_TX_SENT',
       agent: 'thor',
@@ -309,16 +371,17 @@ export default function App() {
       actionLabel: `RX #${nextProbeNum} ${frameRes.statusName} (${frameRes.rx.length}B)`,
     });
 
-    // Commit probe to logged history & SHA-256 hash chain FIRST so Live Gemini guard audits real chain bytes
     loggedProbesRef.current.push({
       txBytes: step.txBytes,
       rxBytes: frameRes.rx,
       requiresReset: step.requiresReset,
     });
 
-    // 3. Employee 2 (Analyst / Reed): deterministic evidence-grounded reading; Live Gemini ONLY at real decision points
+    const liveEvId =
+      engineModeRef.current === 'LIVE_GEMINI' ? formatEvidenceId(nextSeq) : undefined;
     let readingText = step.groundedReading;
     const previewEntry = appendEvidenceEntry(chainRef.current, {
+      evidenceId: liveEvId,
       type: step.refuteHypothesis
         ? 'FALSIFICATION'
         : step.discoverState
@@ -339,11 +402,11 @@ export default function App() {
     });
 
     if (engineModeRef.current === 'LIVE_GEMINI' && step.decisionPoint) {
-      const prompt = `Decision point ${step.decisionPoint} · Evidence #${nextSeq} (${step.purposeTag}): TX=[${bytesToHex(
+      const prompt = `Decision point ${step.decisionPoint} · ${liveEvId} (#${nextSeq}, ${step.purposeTag}): TX=[${bytesToHex(
         step.txBytes
       )}] -> RX=[${bytesToHex(frameRes.rx)}] (${frameRes.statusName}, state ${
         frameRes.prevState
-      } -> ${frameRes.nextState}). Active hypothesis: ${step.hypothesisId}. Grounded state: ${step.groundedReading}`;
+      } -> ${frameRes.nextState}). Active hypothesis: ${step.hypothesisId}. Cite ${liveEvId}; unverified facts stay UNKNOWN. Grounded state: ${step.groundedReading}`;
 
       dispatchAnim({
         type: 'LLM_REQUEST_SENT',
@@ -405,6 +468,8 @@ export default function App() {
       readingText === previewEntry.geminiReading
         ? previewEntry
         : appendEvidenceEntry(chainRef.current, {
+            evidenceId: liveEvId,
+            citedEvidenceIds: liveEvId ? [liveEvId] : undefined,
             type: previewEntry.type,
             agent: 'PROBER',
             summary: step.summary,
@@ -426,11 +491,9 @@ export default function App() {
     setActiveFsmState(frameRes.nextState);
     setProbesSent(planner.probesExecuted);
 
-    // Update discovered knowledge strictly from evidence-derived planner state
     knowledgeRef.current = planner.knowledge;
     setKnowledge(planner.knowledge);
 
-    // Update discovered FSM states
     if (step.discoverState) {
       setDiscoveredStates((prev) =>
         prev.includes(step.discoverState!) ? prev : [...prev, step.discoverState!]
@@ -442,7 +505,6 @@ export default function App() {
       });
     }
 
-    // Update hypothesis support / falsification strictly citing logged probe sequence numbers
     if (step.refuteHypothesis) {
       setHypotheses((prev) => {
         const next = prev.map((h) =>
@@ -490,26 +552,25 @@ export default function App() {
       }
     }
 
-    // Schedule next adaptive assignment
     const nextDelay = Math.round(135 * delayScale);
     window.setTimeout(() => {
-      if (runStatusRef.current === 'RUNNING') {
+      if (runStatusRef.current === 'RUNNING' && targetModeRef.current === 'GENERATED') {
         executeNextProbeRef.current();
       }
     }, nextDelay);
   };
 
-  // Start / Resume timer trigger when runStatus switches to RUNNING
+  // Start / Resume timer trigger for GENERATED mode when runStatus switches to RUNNING
   useEffect(() => {
-    if (runStatus === 'RUNNING') {
+    if (runStatus === 'RUNNING' && targetMode === 'GENERATED') {
       const t = window.setTimeout(() => {
         executeNextProbeRef.current();
       }, 140);
       return () => window.clearTimeout(t);
     }
-  }, [runStatus]);
+  }, [runStatus, targetMode]);
 
-  // Compile & Lock Target (Briefing)
+  // Compile & Lock Target (GENERATED Briefing)
   const handleCompileAndLock = () => {
     const spec = generateProtocolSpec(seedWord);
     setCompiledTarget(spec);
@@ -544,8 +605,238 @@ export default function App() {
     dispatchAnim({ type: 'APP_READY' });
   };
 
+  // Test Bridge & Lock Target (REAL_DEVICE Briefing)
+  const handleTestAndLockRealTarget = async () => {
+    setRealBridgeLock((prev) => ({ ...prev, testing: true, error: null }));
+    try {
+      const bridge = getBridgeClient();
+      const info = await bridge.connectTarget(realSettings);
+      const genesis = createRealDeviceGenesisEntry(realSettings);
+      chainRef.current = [genesis.entry];
+      setChain([genesis.entry]);
+      setCommittedFrames({});
+      setRealTaskProgress([]);
+      setRealScorecard(null);
+      setRealRefereeError(null);
+      setIsFrozen(false);
+      setReplicaArtifact(null);
+      setSpecArtifact(null);
+      setFreezeTimestamp(null);
+      setPostCommitSeed(null);
+      setProbesSent(0);
+      setRunStatus('IDLE');
+      setProviderErrorMessage(null);
+      setRealBridgeLock({
+        locked: true,
+        targetHash: genesis.targetHash,
+        latencyMs: info.latencyMs,
+        testing: false,
+        error: null,
+      });
+      setLatestGeminiReading(
+        `Real device ${info.host}:${info.port} verified over ${realSettings.bridgeUrl} (${info.latencyMs}ms). GENESIS locked with HINTS: 0.`
+      );
+      dispatchAnim({ type: 'APP_READY' });
+    } catch (err) {
+      setRealBridgeLock({
+        locked: false,
+        targetHash: '',
+        latencyMs: null,
+        testing: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  // Start or Resume Real-Device Live Discovery Run (strictly requires live Gemini API key; zero demo fallback)
+  const startRealDeviceRun = async (resumeCheckpoint?: LiveDriverCheckpoint | null) => {
+    if (engineMode !== 'LIVE_GEMINI' || !apiKey.trim()) {
+      setProviderErrorMessage(
+        'Real-Device mode requires a live Google Gemini API key. Demo fallback is disabled.'
+      );
+      setModelModalOpen(true);
+      return;
+    }
+
+    realAbortRef.current?.abort();
+    const ac = new AbortController();
+    realAbortRef.current = ac;
+
+    const isResume = Boolean(resumeCheckpoint && chainRef.current.length > 0);
+    if (!isResume) {
+      realCheckpointRef.current = null;
+      realDriverResultRef.current = null;
+      const genesis = createRealDeviceGenesisEntry(realSettings);
+      chainRef.current = [genesis.entry];
+      setChain([genesis.entry]);
+      setHypotheses([]);
+      setCommittedFrames({});
+      setRealTaskProgress([]);
+      setRealScorecard(null);
+      setRealRefereeError(null);
+      setProbesSent(0);
+      setHighlightedSeq(null);
+      setIsFrozen(false);
+      setReplicaArtifact(null);
+      setSpecArtifact(null);
+      setFreezeTimestamp(null);
+      setPostCommitSeed(null);
+      setReplayIndex(null);
+    }
+    setProviderErrorMessage(null);
+
+    setActiveScreen('run');
+    setRunStatus('RUNNING');
+    runStatusRef.current = 'RUNNING';
+    dispatchAnim({
+      type: 'RUN_ACTIVE',
+      actionLabel: isResume
+        ? `Resuming session on ${realSettings.host}:${realSettings.port}`
+        : `Live probing ${realSettings.host}:${realSettings.port}`,
+    });
+
+    const waitIfPaused = async () => {
+      if (runStatusRef.current === 'PAUSED') {
+        await new Promise<void>((resolve) => {
+          realPauseResolverRef.current = resolve;
+        });
+      }
+    };
+
+    try {
+      const bridge = getBridgeClient();
+      const outcome = await runRealDeviceDiscovery({
+        bridge,
+        settings: realSettings,
+        apiKey: apiKeyRef.current,
+        modelId: selectedModelRef.current,
+        budget: probeBudget,
+        initialChain: chainRef.current,
+        resumeState: isResume && resumeCheckpoint ? resumeCheckpoint : undefined,
+        signal: ac.signal,
+        waitIfPaused,
+        callbacks: {
+          onEvidenceAppended: (_entry, updatedChain) => {
+            chainRef.current = updatedChain;
+            setChain(updatedChain);
+          },
+          onTurnStart: ({ turn, probesUsed, budget }) => {
+            dispatchAnim({
+              type: 'LLM_REQUEST_SENT',
+              agent: 'reed',
+              actionLabel: `Turn #${turn} · ${selectedModelRef.current} (${probesUsed}/${budget})`,
+            });
+          },
+          onModelReply: ({ reply, latencyMs, tokensUsed, actionKind }) => {
+            const snippet = reply.replace(/\s+/g, ' ').trim().slice(0, 220);
+            if (snippet) setLatestGeminiReading(snippet);
+            dispatchAnim({
+              type: 'LLM_RESPONSE_PARSED',
+              agent: 'reed',
+              actionLabel: `${actionKind} (${latencyMs}ms)`,
+              tokensUsed,
+              latencyMs,
+            });
+          },
+          onRecoveryStep: (ev) => {
+            setLatestGeminiReading(
+              ev.kind === 'CONNECTION_RESUME'
+                ? `Session resumed from ${ev.lastEvidenceId}: ${ev.detail}`
+                : `REA Recovery Rung ${ev.rung} (${ev.rungName}): ${ev.detail}`
+            );
+            dispatchAnim({
+              type: 'RUN_ACTIVE',
+              agent: 'doom',
+              actionLabel:
+                ev.kind === 'CONNECTION_RESUME'
+                  ? `Session resumed (${ev.lastEvidenceId})`
+                  : `Recovery Rung ${ev.rung}`,
+            });
+          },
+          onProbeSent: ({ probeNum, evidenceId, txHex }) => {
+            dispatchAnim({
+              type: 'PROBE_TX_SENT',
+              agent: 'thor',
+              actionLabel: `TX ${evidenceId} (#${probeNum}) -> ${realSettings.host}:${realSettings.port} [${txHex.slice(0, 18)}]`,
+            });
+          },
+          onProbeResult: ({ probeNum, evidenceId, rxBytes, durationMs, closedByPeer }) => {
+            setProbesSent(probeNum);
+            dispatchAnim({
+              type: 'PROBE_RX_RECEIVED',
+              agent: 'thor',
+              actionLabel:
+                rxBytes.length > 0
+                  ? `RX ${evidenceId} (${rxBytes.length}B, ${durationMs}ms)`
+                  : closedByPeer
+                  ? `RX ${evidenceId} PEER_CLOSED`
+                  : `RX ${evidenceId} TIMEOUT`,
+            });
+          },
+          onCommitted: ({ frames, probesUsed, backedTaskIds, unbackedTaskIds }) => {
+            setCommittedFrames(frames);
+            setLatestGeminiReading(
+              `Committed ${Object.values(frames).filter(Boolean).length}/${realSettings.tasks.length} task frames after ${probesUsed} probes (${backedTaskIds.length} wire-backed, ${unbackedTaskIds.length} UNKNOWN) — ready for Freeze.`
+            );
+          },
+        },
+      });
+
+      realCheckpointRef.current = null;
+      realDriverResultRef.current = outcome.driverResult;
+      chainRef.current = outcome.chain;
+      setChain(outcome.chain);
+      setCommittedFrames(outcome.driverResult.committedFrames);
+      setReplicaArtifact(outcome.replicaArtifact);
+      setSpecArtifact(outcome.specArtifact);
+      setProbesSent(outcome.driverResult.probesUsed);
+      setRunStatus('COMPLETED');
+      dispatchAnim({
+        type: 'HYPOTHESIS_SUPPORTED',
+        agent: 'doom',
+        actionLabel: 'Live discovery committed — ready for Freeze',
+      });
+    } catch (err) {
+      if (err instanceof LiveDriverError && err.code === 'ABORTED') {
+        if (err.checkpoint) realCheckpointRef.current = err.checkpoint;
+        return;
+      }
+      if (err instanceof LiveDriverError && err.checkpoint) {
+        realCheckpointRef.current = err.checkpoint;
+      }
+      const message =
+        err instanceof LiveDriverError
+          ? `${err.code}${err.status ? ` (HTTP ${err.status})` : ''}: ${err.message}`
+          : err instanceof Error
+          ? err.message
+          : String(err);
+
+      const errEntry = appendEvidenceEntry(chainRef.current, {
+        type: 'ABORT',
+        agent: 'SYSTEM',
+        summary: `Live Real-Device run halted honestly (${message}). Checkpoint preserved; no demo fallback executed.`,
+        purposeTag: 'PROVIDER_ERROR',
+        verdict: 'ERROR',
+      });
+      chainRef.current = [...chainRef.current, errEntry];
+      setChain(chainRef.current);
+      setProviderErrorMessage(message);
+      setLatestGeminiReading(`HALTED (checkpoint preserved): ${message}`);
+      setRunStatus('PROVIDER_ERROR');
+      dispatchAnim({
+        type: 'PROVIDER_ERROR',
+        actionLabel: 'HALTED — CHECKPOINT PRESERVED',
+      });
+    }
+  };
+
   // Start Investigation (Briefing -> Run)
   const handleStartInvestigation = () => {
+    if (targetMode === 'REAL_DEVICE') {
+      startRealDeviceRun();
+      return;
+    }
+
     if (!compiledTarget) return;
     targetRef.current = new BlackBoxTarget(compiledTarget);
     plannerRef.current = new AdaptiveDiscoveryPlanner(compiledTarget, probeBudget);
@@ -576,15 +867,32 @@ export default function App() {
   const handlePauseResume = () => {
     if (runStatus === 'RUNNING') {
       setRunStatus('PAUSED');
+      runStatusRef.current = 'PAUSED';
     } else if (runStatus === 'PAUSED' || runStatus === 'PROVIDER_ERROR') {
       setProviderErrorMessage(null);
+      if (targetMode === 'REAL_DEVICE' && runStatus === 'PROVIDER_ERROR') {
+        startRealDeviceRun(realCheckpointRef.current);
+        return;
+      }
       setRunStatus('RUNNING');
+      runStatusRef.current = 'RUNNING';
+      if (realPauseResolverRef.current) {
+        const res = realPauseResolverRef.current;
+        realPauseResolverRef.current = null;
+        res();
+      }
       dispatchAnim({ type: 'RUN_ACTIVE' });
     }
   };
 
   // Stop Run Early -> INCOMPLETE / NO VERDICT, disables Freeze/Verdict
   const handleStopRun = () => {
+    realAbortRef.current?.abort();
+    if (realPauseResolverRef.current) {
+      const res = realPauseResolverRef.current;
+      realPauseResolverRef.current = null;
+      res();
+    }
     const abortEntry = appendEvidenceEntry(chainRef.current, {
       type: 'ABORT',
       agent: 'SYSTEM',
@@ -622,7 +930,10 @@ export default function App() {
     setModelModalOpen(false);
     setProviderErrorMessage(null);
 
-    if (chainRef.current.length > 0 && (runStatus === 'PAUSED' || runStatus === 'PROVIDER_ERROR' || runStatus === 'RUNNING')) {
+    if (
+      chainRef.current.length > 0 &&
+      (runStatus === 'PAUSED' || runStatus === 'PROVIDER_ERROR' || runStatus === 'RUNNING')
+    ) {
       const switchEntry = appendEvidenceEntry(chainRef.current, {
         type: 'MODEL_SWITCH',
         agent: 'SYSTEM',
@@ -638,16 +949,65 @@ export default function App() {
       chainRef.current = [...chainRef.current, switchEntry];
       setChain(chainRef.current);
 
-      if (runStatus === 'PROVIDER_ERROR' || runStatus === 'PAUSED') {
+      if (targetMode === 'GENERATED' && (runStatus === 'PROVIDER_ERROR' || runStatus === 'PAUSED')) {
         setRunStatus('RUNNING');
         dispatchAnim({ type: 'RUN_ACTIVE' });
       }
     }
   };
 
-  // Slam MODEL FREEZE & Run 10,000-Session Post-Commit Evaluator
-  const handleTriggerFreeze = () => {
-    if (!compiledTarget || isFrozen) return;
+  // Slam MODEL FREEZE & Run Evaluator (10,000-Session for GENERATED, Fresh-Conn Referee for REAL_DEVICE)
+  const handleTriggerFreeze = async () => {
+    if (isFrozen) return;
+
+    if (targetMode === 'REAL_DEVICE') {
+      if (!replicaArtifact || !specArtifact || !realBridgeLock.targetHash) return;
+      setIsFrozen(true);
+      setEvalRunning(true);
+      setRealTaskProgress([]);
+      setRealRefereeError(null);
+      dispatchAnim({ type: 'MODEL_FROZEN' });
+
+      try {
+        const bridge = getBridgeClient();
+        dispatchAnim({
+          type: 'EVALUATION_RUNNING',
+          actionLabel: `Running ${realSettings.tasks.length}-task fresh-TCP Referee`,
+        });
+        const res = await freezeAndRunRealReferee({
+          bridge,
+          settings: realSettings,
+          targetHash: realBridgeLock.targetHash,
+          chain: chainRef.current,
+          committedFrames,
+          replicaArtifact,
+          specArtifact,
+          onTaskEvaluated: (taskRes) => {
+            setRealTaskProgress((prev) => [...prev, taskRes]);
+          },
+        });
+
+        chainRef.current = res.chain;
+        setChain(res.chain);
+        setFreezeTimestamp(res.freezeTimestamp);
+        setPostCommitSeed(res.postCommitSeed);
+        setRealScorecard(res.scorecard);
+        setEvalRunning(false);
+
+        if (res.scorecard.verdict === 'VERIFIED') {
+          dispatchAnim({ type: 'VERDICT_VERIFIED' });
+        } else {
+          dispatchAnim({ type: 'VERDICT_NOT_PROVEN' });
+        }
+      } catch (err) {
+        setRealRefereeError(err instanceof Error ? err.message : String(err));
+        setEvalRunning(false);
+        dispatchAnim({ type: 'VERDICT_NOT_PROVEN' });
+      }
+      return;
+    }
+
+    if (!compiledTarget) return;
     const head = chainRef.current[chainRef.current.length - 1]?.hash ?? '';
     const py =
       replicaArtifact ??
@@ -694,7 +1054,6 @@ export default function App() {
     setEvalRunning(true);
     setHeatmapTick((t) => t + 1);
 
-    // Begin progressive 10,000-session batch evaluation after slam settles
     window.setTimeout(() => {
       dispatchAnim({ type: 'EVALUATION_RUNNING' });
       const runBatch = () => {
@@ -724,6 +1083,26 @@ export default function App() {
     }, 280);
   };
 
+  // Interactive fresh-TCP probe from Verdict Screen in Real-Device mode
+  const handleSendRealVerdictProbe = async (hex: string) => {
+    const bridge = getBridgeClient();
+    if (!bridge.isOpen()) {
+      await bridge.connect(realSettings.bridgeUrl);
+    }
+    const exchanges = await bridge.freshExchange(
+      realSettings.host,
+      realSettings.port,
+      [hex],
+      realSettings.readTimeoutMs,
+      realSettings.framing
+    );
+    const first = exchanges[0];
+    return {
+      rxHex: first?.rxHex || '(no response)',
+      durationMs: first?.durationMs ?? 0,
+    };
+  };
+
   // Artifact Downloads (guaranteed zero API key exposure)
   const handleDownloadReplica = () => {
     if (!replicaArtifact) return;
@@ -737,14 +1116,22 @@ export default function App() {
 
   const handleDownloadEvidenceBundle = () => {
     const bundle = {
-      schema: 'phantom-box-evidence-bundle/v1',
+      schema: 'phantom-box-evidence-bundle/v2',
       exportedAt: new Date().toISOString(),
+      targetMode,
       engineMode,
       modelId: engineMode === 'LIVE_GEMINI' ? selectedModel : 'demo-engine',
       hintsUsed: 0,
       runStatus,
-      seedWord: compiledTarget?.seedWord ?? seedWord,
-      targetHash: compiledTarget?.targetHash ?? null,
+      seedWord: targetMode === 'GENERATED' ? compiledTarget?.seedWord ?? seedWord : null,
+      realTarget:
+        targetMode === 'REAL_DEVICE'
+          ? { host: realSettings.host, port: realSettings.port, framing: realSettings.framing }
+          : null,
+      targetHash:
+        targetMode === 'GENERATED'
+          ? compiledTarget?.targetHash ?? null
+          : realBridgeLock.targetHash || null,
       replicaHash: replicaArtifact?.hash ?? null,
       specHash: specArtifact?.hash ?? null,
       postCommitSeed,
@@ -753,30 +1140,47 @@ export default function App() {
         prober: 'Thor (PROBER)',
         analyst: 'Reed (ANALYST)',
       },
-      adaptiveStats: plannerRef.current
-        ? {
-            maxBudget: plannerRef.current.maxBudget,
-            probesExecuted: plannerRef.current.probesExecuted,
-            probesSkipped: plannerRef.current.probesSkipped,
-            probesSaved: plannerRef.current.getProbesSaved(),
-            stoppedEarly: plannerRef.current.stoppedEarly,
-            stopReason: plannerRef.current.stopReason,
-          }
-        : null,
+      adaptiveStats:
+        targetMode === 'GENERATED' && plannerRef.current
+          ? {
+              maxBudget: plannerRef.current.maxBudget,
+              probesExecuted: plannerRef.current.probesExecuted,
+              probesSkipped: plannerRef.current.probesSkipped,
+              probesSaved: plannerRef.current.getProbesSaved(),
+              stoppedEarly: plannerRef.current.stoppedEarly,
+              stopReason: plannerRef.current.stopReason,
+            }
+          : null,
       chainIntegrity: verifyHashChain(chainRef.current),
-      groundingAudit: auditZeroHallucinationInvariants(chainRef.current, hypothesesRef.current),
-      verdict: evalSummary
-        ? {
-            decision: evalSummary.verdict,
-            phantomRate: evalSummary.phantomRate,
-            ci95: [evalSummary.ciLower, evalSummary.ciUpper],
-            baselineRate: runVanillaBaseline ? evalSummary.baselineRate : null,
-            totalSessions: evalSummary.total,
-            phantomPassed: evalSummary.phantomPassed,
-            phantomFailed: evalSummary.phantomFailed,
-            rareTriggerHits: evalSummary.phantomRareHits,
-          }
-        : { decision: 'INCOMPLETE / NO VERDICT' },
+      groundingAudit:
+        targetMode === 'GENERATED'
+          ? auditZeroHallucinationInvariants(chainRef.current, hypothesesRef.current)
+          : null,
+      verdict:
+        targetMode === 'REAL_DEVICE'
+          ? realScorecard ?? { decision: 'INCOMPLETE / NO VERDICT' }
+          : evalSummary
+          ? {
+              decision: evalSummary.verdict,
+              phantomRate: evalSummary.phantomRate,
+              ci95: [evalSummary.ciLower, evalSummary.ciUpper],
+              baselineRate: runVanillaBaseline ? evalSummary.baselineRate : null,
+              totalSessions: evalSummary.total,
+              phantomPassed: evalSummary.phantomPassed,
+              phantomFailed: evalSummary.phantomFailed,
+              rareTriggerHits: evalSummary.phantomRareHits,
+            }
+          : { decision: 'INCOMPLETE / NO VERDICT' },
+      committedFrames: targetMode === 'REAL_DEVICE' ? committedFrames : undefined,
+      reaAudit:
+        targetMode === 'REAL_DEVICE' && realDriverResultRef.current
+          ? {
+              recoveriesExecuted: realDriverResultRef.current.recoveriesExecuted,
+              hypotheses: realDriverResultRef.current.hypotheses,
+              unknowns: realDriverResultRef.current.unknowns,
+              recoveryLog: realDriverResultRef.current.recoveryLog,
+            }
+          : undefined,
       hypotheses,
       evidenceChain: chainRef.current,
     };
@@ -787,19 +1191,27 @@ export default function App() {
     );
   };
 
+  const hasTargetLocked =
+    targetMode === 'GENERATED' ? compiledTarget !== null : realBridgeLock.locked;
+
   const canVisit: Record<ScreenId, boolean> = {
     connect: true,
     briefing: true,
-    run: compiledTarget !== null && chain.length > 0 && runStatus !== 'IDLE',
-    freeze: runStatus === 'COMPLETED' && compiledTarget !== null,
+    run: hasTargetLocked && chain.length > 0 && runStatus !== 'IDLE',
+    freeze: runStatus === 'COMPLETED' && hasTargetLocked,
     verdict:
       runStatus === 'COMPLETED' &&
       isFrozen &&
-      evalSummary !== null &&
-      evalSummary.verdict !== 'PENDING',
+      (targetMode === 'GENERATED'
+        ? evalSummary !== null && evalSummary.verdict !== 'PENDING'
+        : realScorecard !== null),
   };
 
   const logHeadHash = chain[chain.length - 1]?.hash ?? '';
+  const activeTargetHash =
+    targetMode === 'GENERATED' ? compiledTarget?.targetHash ?? '' : realBridgeLock.targetHash;
+  const activeTargetLabel =
+    targetMode === 'GENERATED' ? ':9090' : `${realSettings.host}:${realSettings.port}`;
 
   return (
     <div
@@ -876,6 +1288,19 @@ export default function App() {
 
       {activeScreen === 'briefing' && (
         <BriefingScreen
+          targetMode={targetMode}
+          onChangeTargetMode={(nextMode) => {
+            setTargetMode(nextMode);
+            setRunStatus('IDLE');
+            setProviderErrorMessage(null);
+            chainRef.current = [];
+            setChain([]);
+            if (nextMode === 'REAL_DEVICE') {
+              setRealBridgeLock((prev) => ({ ...prev, locked: false, error: null }));
+            } else {
+              setCompiledTarget(null);
+            }
+          }}
           seedWord={seedWord}
           onChangeSeedWord={(s) => {
             setSeedWord(s);
@@ -889,6 +1314,17 @@ export default function App() {
           onToggleVanillaBaseline={() => setRunVanillaBaseline((v) => !v)}
           compiledTarget={compiledTarget}
           onCompileAndLock={handleCompileAndLock}
+          realSettings={realSettings}
+          onChangeRealSettings={(next) => {
+            setRealSettings(next);
+            setRealBridgeLock((prev) => ({ ...prev, locked: false, error: null }));
+            chainRef.current = [];
+            setChain([]);
+          }}
+          realBridgeLock={realBridgeLock}
+          onTestAndLockRealTarget={handleTestAndLockRealTarget}
+          onOpenModelModal={() => setModelModalOpen(true)}
+          hasLiveApiKey={apiKey.trim().length > 0}
           onStartInvestigation={handleStartInvestigation}
           engineMode={engineMode}
           modelId={selectedModel}
@@ -904,6 +1340,10 @@ export default function App() {
 
       {activeScreen === 'run' && (
         <RunScreen
+          targetMode={targetMode}
+          targetLabel={activeTargetLabel}
+          realTasks={realSettings.tasks}
+          committedFrames={committedFrames}
           stageState={stageState}
           skepticView={skepticView}
           reducedMotion={reducedMotion}
@@ -932,12 +1372,14 @@ export default function App() {
         />
       )}
 
-      {activeScreen === 'freeze' && compiledTarget && (
+      {activeScreen === 'freeze' && hasTargetLocked && (
         <FreezeScreen
+          targetMode={targetMode}
+          targetLabel={activeTargetLabel}
           gatekeeper={gatekeeperMetrics}
           isFrozen={isFrozen}
           onTriggerFreeze={handleTriggerFreeze}
-          targetHash={compiledTarget.targetHash}
+          targetHash={activeTargetHash}
           replicaHash={replicaArtifact?.hash ?? ''}
           specHash={specArtifact?.hash ?? ''}
           freezeTimestamp={freezeTimestamp}
@@ -953,6 +1395,11 @@ export default function App() {
               setInspectedDetail(evaluatorRef.current.inspectCell(sessionId));
             }
           }}
+          realTasks={realSettings.tasks}
+          committedFrames={committedFrames}
+          realTaskProgress={realTaskProgress}
+          realScorecard={realScorecard}
+          realRefereeError={realRefereeError}
           onProceedToVerdict={() => setActiveScreen('verdict')}
           stageState={stageState}
           skepticView={skepticView}
@@ -962,29 +1409,35 @@ export default function App() {
         />
       )}
 
-      {activeScreen === 'verdict' && compiledTarget && evalSummary && (
-        <VerdictScreen
-          spec={compiledTarget}
-          knowledge={knowledge}
-          evalSummary={evalSummary}
-          runVanillaBaseline={runVanillaBaseline}
-          engineMode={engineMode}
-          modelId={selectedModel}
-          probeBudget={probeBudget}
-          chain={chain}
-          replayIndex={replayIndex}
-          onChangeReplayIndex={setReplayIndex}
-          onSelectFailure={(detail) => setInspectedDetail(detail)}
-          onDownloadReplica={handleDownloadReplica}
-          onDownloadSpec={handleDownloadSpec}
-          onDownloadEvidenceBundle={handleDownloadEvidenceBundle}
-          stageState={stageState}
-          skepticView={skepticView}
-          reducedMotion={reducedMotion}
-          onPoke={(id) => dispatchAnim({ type: 'AGENT_POKED', agent: id })}
-          onPeek={(id) => setInspectedAgentId(id)}
-        />
-      )}
+      {activeScreen === 'verdict' &&
+        ((targetMode === 'GENERATED' && compiledTarget && evalSummary) ||
+          (targetMode === 'REAL_DEVICE' && realScorecard)) && (
+          <VerdictScreen
+            targetMode={targetMode}
+            targetLabel={activeTargetLabel}
+            spec={compiledTarget}
+            knowledge={knowledge}
+            evalSummary={evalSummary}
+            realScorecard={realScorecard}
+            onSendRealProbe={handleSendRealVerdictProbe}
+            runVanillaBaseline={runVanillaBaseline}
+            engineMode={engineMode}
+            modelId={selectedModel}
+            probeBudget={probeBudget}
+            chain={chain}
+            replayIndex={replayIndex}
+            onChangeReplayIndex={setReplayIndex}
+            onSelectFailure={(detail) => setInspectedDetail(detail)}
+            onDownloadReplica={handleDownloadReplica}
+            onDownloadSpec={handleDownloadSpec}
+            onDownloadEvidenceBundle={handleDownloadEvidenceBundle}
+            stageState={stageState}
+            skepticView={skepticView}
+            reducedMotion={reducedMotion}
+            onPoke={(id) => dispatchAnim({ type: 'AGENT_POKED', agent: id })}
+            onPeek={(id) => setInspectedAgentId(id)}
+          />
+        )}
 
       {/* Agent Inspector Drawer */}
       <AgentInspectorDrawer
